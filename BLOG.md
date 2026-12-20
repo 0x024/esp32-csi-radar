@@ -1,49 +1,33 @@
-# 零配件黑科技：只用一块 ESP32-S3 裸板，手搓云端 Wi-Fi CSI 隔空人体感应雷达
+# 📡 ESP32-S3 Wi-Fi CSI 隔空人体感应雷达 (`esp32-csi-radar`)
 
-![ESP32-S3 Wi-Fi CSI 隔空人体感应雷达封面](./images/cover.jpg)
+![ESP32-S3 Wi-Fi CSI 隔空人体感应雷达](./images/cover.jpg)
 
-> **核心亮点**：不买毫米波雷达、不买人体红外（PIR）、不买任何外设配件，**单块 ESP32-S3 裸板 + 家里现有的 2.4GHz 路由器**，就能实现隔空人体移动感应、64 子载波实时频谱分析、多设备云端管理、SQLite 持久化时间轴、以及带密钥加密的微信 / Webhook 实时告警。
+[![Hardware](https://img.shields.io/badge/Hardware-ESP32--S3-blue.svg)](#硬件端架构与核心算法)
+[![Backend](https://img.shields.io/badge/Backend-Python%203%20(Zero%20Deps)-green.svg)](#云端服务端架构)
+[![Database](https://img.shields.io/badge/Database-SQLite%20(WAL)-003B57.svg)](#sqlite-数据库设计)
+[![Realtime](https://img.shields.io/badge/Realtime-SSE%20(Server--Sent%20Events)-orange.svg)](#http--sse-接口说明)
+[![License](https://img.shields.io/badge/License-MIT-purple.svg)](#license)
 
----
+**零传感器、零外设配件！** 只用一块 **ESP32-S3 裸板 + 家用 2.4GHz 路由器**，通过提取 Wi-Fi 物理层 **CSI（Channel State Information，64 子载波信道状态信息）** 实现隔空人体活动感应，并配套**零第三方依赖的云端多设备监控中心**。
 
-## 一、缘起：一块闲置的 ESP32-S3，除了刷小智还能玩什么？
-
-很多人手里都有一块闲置的 ESP32-S3 开发板，刷完小智 AI 之后就开始吃灰——一想到要做新项目，往往又得买屏幕、买温湿度传感器、买毫米波雷达模块、买杜邦线，越买越繁琐。
-
-其实，ESP32-S3 自身就藏着一个极客圈非常硬核的隐藏能力：**Wi-Fi CSI（Channel State Information，信道状态信息）**。
-
-不需要接任何传感器，只需要给板子插上一个普通手机充电头放在房间里，就能靠分析家里 2.4GHz Wi-Fi 信号的物理层微弱波动，实时感知**房间里什么时候有人走动、待了多久、甚至隔空挥手**。
-
-本文将完整复盘我们从零搭建这套**「ESP32-S3 + 云端多设备可视化雷达中心」**的全过程，包括底层原理、核心算法、服务端架构、安全设计以及实战踩坑记录。
+> 项目开源地址：https://github.com/0x024/esp32-csi-radar
 
 ---
 
-## 二、核心原理：为什么 Wi-Fi 能“看见”人？
+## 🧠 核心原理
 
 ![单板 ESP32-S3 Wi-Fi CSI 隔空人体感应原理图](./images/csi-principle.jpg)
 
-### 1. RSSI 与 CSI 的区别
-
-平时手机状态栏看到的信号格数，对应的是 **RSSI（接收信号强度指示）**。它只是一个粗略的总功率数值（比如 `-69 dBm`），人走过去时可能只跳动 1~2 dBm，很容易被环境噪声淹没。
-
-而 **CSI（信道状态信息）** 是 Wi-Fi 物理层（802.11n OFDM）把无线信号拆分成 **64 个子载波** 后，每一个子载波各自的**复数信道响应（实部 + 虚部，即振幅与相位）**。
-
-房间里的 2.4GHz 电磁波会在墙壁、天花板、家具之间不断反射形成**多径效应**。人体富含水分，对 2.4GHz 电磁波有显著的吸收和散射作用——只要有人在路由器和 ESP32-S3 之间或附近走动、挥手，哪怕 RSSI 纹丝不动，几十个 OFDM 子载波的振幅指纹也会瞬间发生剧烈畸变。
-
-### 2. 单块板子怎么工作？（不需要一发一收两块板子）
-
-很多教程要求准备两块 ESP32（一块发射、一块接收），其实完全没必要——**家里 24 小时开着的路由器就是最好的发射源**：
-
-1. ESP32-S3 连接家里 2.4GHz Wi-Fi，关闭 Wi-Fi 休眠模式（`WiFi.setSleep(false)`）；
-2. 板子通过 ESP-IDF 内置的 `esp_ping` 会话，以 **25Hz（每 40ms 一次）** 的频率持续向路由器网关发送轻量 ICMP Ping 包；
-3. 路由器每次回复数据包时，ESP32-S3 在底层回调 `wifi_csi_rx_cb` 中截获该帧的 **64 子载波 CSI 数据** 与 **`rx_ctrl` 物理层信息**；
-4. 在板端完成信号滤波与扰动评分后，通过 Wi-Fi 以约 **4Hz** 的频率异步推送到云服务器。
+1. **为什么不用两块板子？**  
+   ESP32-S3 连接家里现有的 2.4GHz 路由器后，通过底层 `esp_ping` 以 **25Hz（每 40ms）** 持续向路由器网关发送轻量 ICMP Ping 包；每次收到路由器回包时，ESP32-S3 在物理层回调 `wifi_csi_rx_cb` 中提取该帧的 **64 个 OFDM 子载波复数响应**（实部 + 虚部）。
+2. **为什么能感应人体？**  
+   人体富含水分，会对房间内 2.4GHz 电磁波产生明显的吸收与多径反射扰动。当有人在路由器与 ESP32-S3 之间或附近挥手、走动时，64 子载波振幅指纹会剧烈跳变。
+3. **如何避免 Wi-Fi 芯片 AGC 导致的误报？**  
+   固件自动剔除边缘保护子载波（`0..5`, `59..63`）和中心直流 DC 子载波（`27..37`），对有效子载波做**单帧均值归一化（消除自动增益跳变）**，再与 **EMA 指数滑动基线** 对比计算相对扰动指数 `score`（单位 `Δ%`）。
 
 ---
 
-## 三、系统整体架构
-
-为了彻底让 ESP32-S3 **脱离电脑 USB 线**（插手机充电头就能放客厅、书房、门口 24 小时运行），并且支持多台设备统一管理，我们最终演进出了如下云边协同架构：
+## 🏗️ 系统架构
 
 ```mermaid
 flowchart LR
@@ -53,53 +37,34 @@ flowchart LR
         R <--> E2["ESP32-S3 #2 (书房)<br/>同份固件 · MAC自动注册"]
     end
 
-    subgraph Cloud["云服务器 (Ubuntu + systemd)"]
+    subgraph Cloud["云服务器 (Linux + systemd)"]
         API["Python 3 零依赖服务端<br/>ThreadingHTTPServer :8768"]
-        DB[("SQLite (WAL模式)<br/>settings / devices / events")]
-        KEY[".secret.key (0600)<br/>HMAC-SHA256-CTR 加密"]
+        DB[("SQLite (WAL模式)<br/>data/csi_radar.db")]
+        KEY["data/.secret.key (0600)<br/>HMAC-SHA256-CTR 加密"]
         API <--> DB
         API <--> KEY
     end
 
-    subgraph Client["终端与告警"]
+    subgraph Client["浏览器看板与推送"]
         WEB["毛玻璃实时雷达看板<br/>SSE 实时流 + 日夜主题 + 声音提醒"]
-        PUSH["微信 / Webhook 推送<br/>Server酱 / PushPlus / 企微 / 钉钉 / 飞书"]
+        PUSH["微信 / Webhook 告警<br/>Server酱 / PushPlus / 企微 / 钉钉 / 飞书"]
     end
 
     E1 -->|"POST /api/ingest"| API
     E2 -->|"POST /api/ingest"| API
     API -->|"SSE /events"| WEB
-    API -->|"异步告警 (带冷却防刷屏)"| PUSH
+    API -->|"异步推送 (带冷却防刷屏)"| PUSH
 ```
-
-### 技术选型亮点
-
-| 层级 | 技术栈 | 选择理由 |
-| :--- | :--- | :--- |
-| **硬件端** | ESP32-S3 + Arduino-ESP32 4.0（底层 ESP-IDF 5.x） | 原生暴露 `esp_wifi_set_csi` 与 `esp_ping`，支持 FreeRTOS 双核调度，编译快 |
-| **服务端** | Python 3 标准库（`ThreadingHTTPServer` + `sqlite3`） | **零 pip 第三方依赖**，直接 `systemd` 托管，内存占用极低，稳定可靠 |
-| **持久化** | SQLite（WAL 日志模式） | 单文件数据库、ACID 事务保障，保存设备配置、独立阈值与全部历史事件 |
-| **实时通信** | Server-Sent Events（SSE） | 原生 HTTP 长连接，自动断线重连，无需额外 WebSocket 依赖库 |
-| **前端看板** | 原生 HTML5 Canvas + CSS 变量毛玻璃主题 | 60fps 流畅渲染波形/24h分布/64子载波频谱，自带日夜切换与 Web Audio 雷达音效 |
 
 ---
 
-## 四、硬件端核心算法与工程细节
+## ✨ 功能清单
 
-### 1. 为什么直接算振幅差会频繁误报？—— AGC 归一化
-
-在实际测试中，Wi-Fi 芯片的 **AGC（自动增益控制）** 会时不时整体拉高或压低所有子载波的接收幅度。如果不做处理，哪怕房间里空无一人，AGC 跳变一次也会产生一个巨大的虚假“有人”峰值。
-
-**解决方案**：对每一帧 64 子载波先过滤掉无效的保护带与中心直流（DC）载波（仅保留有效索引 `6..26` 和 `38..58`），然后用**单帧均值归一化**消除 AGC 整体缩放影响，再结合 **EMA（指数移动平均）滑动基线** 计算相对扰动指数：
+### 硬件端（`esp32s3-wifi-csi.ino`）
+- **双核 FreeRTOS 分离调度**：`Core 1` 专注高频 CSI 采集、振幅计算、AGC 归一化与板载 RGB LED 状态灯控制；`Core 0` 独立运行 HTTP 上报任务（`~4Hz`，长连接复用），避免公网延迟阻塞 CSI 采样。
+- **AGC 归一化 + EMA 滑动基线**：过滤边缘保护子载波（`0..5`, `59..63`）与中心直流 DC 载波（`27..37`），通过单帧均值归一化消除 Wi-Fi 芯片自动增益跳变导致的误报，静止基线稳定在 `4 ~ 5`，人挥手或走动瞬间飙升至 `15 ~ 40+`：
 
 ```cpp
-// 过滤保护子载波与中心 DC 子载波
-static inline bool isActiveSubcarrier(int idx) {
-  if (idx <= 5 || idx >= 59) return false;
-  if (idx >= 27 && idx <= 37) return false;
-  return true;
-}
-
 // 1. 计算 64 子载波振幅并求有效子载波均值
 for (int i = 0; i < n_sc; i++) {
   float im = (float)local.raw[2 * i];
@@ -115,12 +80,11 @@ mean_amp /= (float)active_cnt;
 // 2. AGC 归一化 + EMA 滑动基线跟踪
 float diff_sum = 0.0f;
 for (int i = 0; i < n_sc; i++) {
-  float norm = amp[i] / mean_amp; // 消除 AGC 跳变
+  float norm = amp[i] / mean_amp; // 消除 Wi-Fi 芯片 AGC 跳变
   if (!g_baseline_init) {
     g_baseline[i] = norm;
   } else if (isActiveSubcarrier(i)) {
     diff_sum += fabsf(norm - g_baseline[i]);
-    // 缓慢自适应环境变化，静止时平滑回落
     g_baseline[i] = g_baseline[i] * 0.92f + norm * 0.08f;
   }
 }
@@ -128,27 +92,32 @@ float instant_score = (diff_sum / (float)active_cnt) * 100.0f;
 g_score_ema = g_score_ema * 0.65f + instant_score * 0.35f;
 ```
 
-实测效果：房间无人静止时，`g_score_ema` 稳稳停在 **`4.0 ~ 5.5`** 之间；只要在板子附近挥手或走动，瞬间飙升到 **`15 ~ 40+`**，信噪比非常清晰。
+- **真实物理层速率计算**：直接解析 `wifi_csi_info_t.rx_ctrl` 中的 `sig_mode`、`rate`、`mcs`、`cwb (20/40MHz)`、`sgi`，按 IEEE 802.11b/g/n 精确换算链路协商速率（`Mbps`，如 802.11n HT40 SGI 满速 `150.0 Mbps`）。
+- **多设备零配置扩容**：以芯片唯一 **MAC 地址** 自动上报身份，多块 ESP32-S3 刷入同一份固件即可全部自动注册上线。
+- **阈值双向同步**：网页端拖动每台设备的灵敏度阈值滑块后，ESP32-S3 在下次 HTTP 响应中自动同步最新 `threshold` 控制板载 RGB LED。
 
-### 2. 双核 FreeRTOS 拆分：不让网络延迟卡住 CSI 采样
+### 云端与看板（`cloud/app.py` + `cloud/index.html`）
 
-HTTP POST 到公网服务器通常需要几十毫秒，如果在 `loop()` 里同步发 HTTP 请求，会严重拖慢 CSI 采样频率。
+![云端多设备实时雷达看板界面](./images/dashboard-preview.png)
 
-因此我们利用 ESP32-S3 的双核特性：
-* **Core 1（`loop`）**：专心做高频 CSI 回调拷贝、振幅计算、AGC 归一化与板载 RGB LED 控制（静止青绿 / 有人亮红）；
-* **Core 0（`cloudUploadTask`）**：独立 FreeRTOS 任务，每 `240ms` 取一次最新快照通过 `HTTPClient`（开启 `setReuse(true)` 复用连接）上报服务器，并从服务器响应中自动同步网页端调节的 `threshold` 阈值。
-
-### 3. 从物理层算出真实的 Wi-Fi 协商速率（Mbps）
-
-ESP32-S3 的 `wifi_csi_info_t.rx_ctrl` 结构体里自带了 `sig_mode`、`rate`、`mcs`、`cwb`（20/40MHz 频宽）和 `sgi`（短保护间隔）。我们顺手写了一个 IEEE 802.11b/g/n 查表函数，直接算出真实的链路协商速率（如 802.11n HT40 SGI MCS7 = `150.0 Mbps`），与 CSI 采样率（`Hz`）区分开展示在看板上。
+- **零第三方依赖**：后端纯 Python 3 标准库（`http.server`、`sqlite3`、`threading`、`urllib`、`hmac`、`hashlib`），无需 `pip install` 任何依赖。
+- **SQLite 持久化存储**：设备配置、自定义名称、独立阈值、全局参数与全部历史有人活动记录均写入 SQLite（WAL 模式），刷新页面或重启服务不丢失。
+- **多设备管理**：顶部磨砂毛玻璃设备切换栏实时显示每台设备状态（🟢 静止 / 🔴 有人 / ⚫ 离线），支持自定义重命名、删除及独立灵敏度调节。
+- **丰富可视化图表（带完整坐标系与单位）**：
+  - 6 张等高齐平 KPI 卡片：`当前感应状态` → `今日有人次数` → `今日累计有人时长` → `Wi-Fi 与信号 (dBm)` → `Wi-Fi 协商速率 (Mbps)` → `设备运行与采样 (Hz)`；
+  - 实时雷达圆环 + 独立阈值滑块（支持“设为全局默认”）；
+  - 实时运动扰动波形（Y 轴 `Δ%`、X 轴 `-45s ~ 现在`、阈值虚线标注）；
+  - 底排三列同屏：`今日 24h 活跃分布 (次/小时)` | `64 子载波 CSI 振幅谱 (幅值)` | `🕒 历史有人活动时间轴`。
+- **声音提醒 & 6 种推送渠道**：
+  - 浏览器原生 `Web Audio API` 合成雷达提示音（零音频文件，顶部一键开关）；
+  - 支持 **Server酱、PushPlus、企业微信、钉钉、飞书、自定义 JSON Webhook**，内置推送冷却防刷屏与“一键测试推送”。
+- **毛玻璃日夜主题**：支持 `🌙 夜间 / ☀️ 日间` 一键切换，Canvas 图表配色同步自适应。
 
 ---
 
-## 五、服务端与安全设计
+## 🗄️ 有人状态机与 SQLite 数据库设计
 
-### 1. 有人/无人状态机与 SQLite 持久化
-
-为了避免人在房间里连续活动时产生几十条碎片记录，服务端实现了一套带“无人判定延迟（Hold Seconds）”的状态机：
+为了避免人在房间里连续走动时产生大量碎片记录，服务端内置了带「无人判定延迟（`hold_seconds`）」的状态机：
 
 ```mermaid
 stateDiagram-v2
@@ -158,110 +127,158 @@ stateDiagram-v2
     有人活动 --> 无人静止: 连续 hold_seconds 秒无扰动<br/>关闭事件并累加今日有人时长
 ```
 
-SQLite 数据库 `/root/esp32-csi-radar/data/csi_radar.db` 开启了 `WAL` 模式，包含三张表：
-* **`settings`**：全局配置（默认阈值、冷却时间、无人延迟、声音/推送开关、加密后的推送 Key）；
-* **`devices`**：多设备表（以 ESP32-S3 唯一 **MAC 地址**为主键，保存自定义名称、独立灵敏度阈值、Wi-Fi 元数据与最后活跃时间）；
-* **`events`**：全部历史有人活动记录（精确起止时间、持续时长、扰动峰值、按小时索引用于 24h 活跃分布图）。
+服务端自动在 `cloud/data/csi_radar.db` 初始化 SQLite 数据库，并启用 **`PRAGMA journal_mode=WAL`**（Write-Ahead Logging）提升并发读写性能与断电安全性。
 
-> **多设备扩容极其省心**：只要把同一份固件刷到第二块、第三块 ESP32-S3 上，通电连上 Wi-Fi 后就会凭唯一 MAC 地址自动出现在网页顶部设备切换栏里，支持在网页上直接重命名为“客厅”、“书房”、“卧室门口”，并独立设置每台设备的灵敏度。
+### 1. `settings` 表（全局配置）
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `key` | `TEXT PRIMARY KEY` | 配置项名：`default_threshold`、`hold_seconds`、`sound_enabled`、`webhook_enabled`、`webhook_type`、`webhook_url`（加密密文）、`webhook_cooldown` |
+| `value` | `TEXT NOT NULL` | JSON 序列化后的配置值 |
 
-### 2. 推送 Key 加密存储与前端脱敏
+### 2. `devices` 表（多设备档案）
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `TEXT PRIMARY KEY` | 设备唯一标识（ESP32-S3 大写 MAC 地址，如 `C4:9E:7E:28:7F:14`） |
+| `name` | `TEXT NOT NULL` | 用户自定义设备名称（如 `客厅`、`书房`） |
+| `threshold` | `REAL NOT NULL` | 该设备独立的运动触发阈值（默认继承 `default_threshold`） |
+| `ssid` / `ip` / `gw` | `TEXT` | 最近上报的 Wi-Fi 名称、局域网 IP、路由器网关 |
+| `channel` / `rssi` | `INTEGER` | 2.4GHz 信道号与最近信号强度（dBm） |
+| `last_seen_str` | `TEXT` | 最近一次检测到有人活动的时间戳 |
+| `updated_at` | `REAL` | 最近一次活跃 Unix 时间戳 |
 
-看板支持 **Server酱、PushPlus、企业微信、钉钉、飞书和自定义 Webhook**。考虑到看板部署在公网，明文保存或下发推送 Key 很不安全，因此我们做了端到端保护：
-* 服务端启动时自动生成 32 字节随机密钥存放在 `.secret.key`（权限严格限定 `0600`，仅 `root` 可读）；
-* 保存 Key 时通过纯标准库实现的 **HMAC-SHA256-CTR 认证加密** 写入 SQLite（格式 `enc:v1:<nonce+tag+ciphertext>`）；
-* API 接口和 SSE 推送**永远不返回明文 Key**，前端密码输入框仅展示脱敏占位符（如 `🔒 已加密保存 (SCT12••••89ab) · 留空保持不变`）。
+### 3. `events` 表（历史有人活动时间轴）
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `INTEGER PRIMARY KEY` | 事件唯一 ID（毫秒时间戳） |
+| `device_id` / `device_name` | `TEXT NOT NULL` | 触发设备 MAC 与名称 |
+| `day` / `hour` | `TEXT` / `INTEGER` | 日期（`YYYY-MM-DD`）与小时（`0..23`，用于 24h 活跃分布聚合查询） |
+| `start_ts` / `start_str` | `REAL` / `TEXT` | 发现有人活动的精确开始时间 |
+| `end_ts` / `end_str` | `REAL` / `TEXT` | 恢复无人静止的结束时间（进行中时为 `进行中`） |
+| `duration_s` | `REAL` | 本次有人活动持续时长（秒） |
+| `peak_score` | `REAL` | 本次活动期间的最高扰动峰值（`Δ%`） |
+| `ssid` / `rssi` / `ip` | `TEXT` / `INTEGER` | 触发时的网络快照 |
+| `active` | `INTEGER` | `1` = 活动进行中，`0` = 已结束（服务重启时自动闭合残留活动） |
+
+> 建有联合索引 `idx_events_dev_day(device_id, day)` 与 `idx_events_start(start_ts DESC)`，确保按天/按小时统计和历史时间轴查询保持毫秒级响应。
 
 ---
 
-## 六、看板 UI 与功能一览
+## 🔐 推送密钥加密机制
 
-![云端多设备实时雷达看板界面](./images/dashboard-preview.png)
-
-经过几轮打磨，最终的在线看板具备以下特性：
-* **毛玻璃吸顶导航栏**：左侧在线设备总览，右侧紧凑排列 `🔔 声音开关`、`📨 推送开关`、`⚙️ 设置弹窗`、`🌙/☀️ 日夜模式切换`；
-* **磨砂毛玻璃设备与网络胶囊条**：支持多设备一键切换（实时红/绿/灰状态灯）、自定义重命名、删除，以及当前设备的 `Wi-Fi / CH / IP / MAC`；
-* **6 张齐平 KPI 数据卡**：按「感应统计 3 张 + 网络与设备 3 张」逻辑排列：`当前感应状态` → `今日有人次数` → `今日累计有人时长` → `Wi-Fi 与信号` → `Wi-Fi 协商速率 (Mbps)` → `设备运行与采样 (Hz)`；
-* **中排核心视图**：左侧实时雷达圆环 + 独立阈值滑块（带“设为全局默认”按钮），右侧实时运动扰动波形图（带 Y 轴 `Δ%` 刻度、X 轴 `-45s ~ 现在` 时间轴与阈值虚线标注）；
-* **底排三列同屏**：`今日 24h 活跃分布柱状图` | `64 子载波 CSI 振幅谱` | `🕒 历史活动时间轴表格`，一屏尽收眼底；
-* **零音频文件声音提醒**：使用浏览器原生 `Web Audio API` 合成清脆的雷达提示音，无需加载外部 MP3。
+为防止公网部署时 Webhook / 微信推送 Key 泄露，服务端实现了纯标准库的认证加密保护：
+1. **独立随机密钥**：首次启动自动生成 32 字节随机密钥写入 `data/.secret.key`，文件权限严格设为 `0600`（仅属主可读）。
+2. **落盘加密（HMAC-SHA256-CTR）**：`webhook_url` / SendKey 经随机 16 字节 `nonce` 加密并附加 16 字节 HMAC 完整性校验标签后，以 `enc:v1:<base64>` 存入 SQLite；任何历史明文也会在启动时自动迁移加密。
+3. **接口与前端脱敏**：`/api/state` 和 SSE `settings` 事件**绝不返回明文 Key**，仅返回 `webhook_configured: true/false` 与 `webhook_url_masked`（如 `SCT12••••89ab`），前端以 `type="password"` 密码框展示，留空提交不会覆盖已保存密钥。
 
 ---
 
-## 七、快速复现步骤（macOS + Ubuntu 服务器）
+## 🔌 HTTP & SSE 接口说明
 
-### 1. 安装 `arduino-cli` 与 ESP32-S3 工具链
+| 方法与路径 | 说明 |
+| :--- | :--- |
+| `GET /` | 返回多设备实时雷达前端看板（`index.html`） |
+| `GET /api/health` | 健康检查，返回 `db: "sqlite3"`、在线设备数、总设备数与总事件数 |
+| `GET /api/state` | 获取全量初始化快照（脱敏配置、所有设备状态、今日统计、24h 分布、历史事件与近期波形） |
+| `GET /events` | **SSE 实时推送流**，事件类型：`csi`、`event_new`、`event_update`、`status`、`settings`、`device_renamed`、`device_deleted`、`webhook_status`、`events_cleared` |
+| `POST /api/ingest` | ESP32-S3 数据上报入口，返回 `{"ok": true, "threshold": 7.5}` 供板端同步阈值 |
+| `POST /api/settings` | 更新全局配置或指定设备 `threshold`（持久化到 SQLite） |
+| `POST /api/device/rename` | 修改指定设备名称（同步更新历史事件中的设备名） |
+| `POST /api/device/delete` | 删除指定设备及其历史记录 |
+| `POST /api/test-webhook` | 立即发送一条测试通知验证推送渠道 |
+| `POST /api/clear-events` | 清空指定设备的历史活动记录 |
 
-```bash
-# 下载官方预编译二进制（Intel Mac 避免 Homebrew 从源码编译 Go）
-mkdir -p ~/.local/bin
-curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=~/.local/bin sh
+---
 
-# 添加 Espressif 源并安装 ESP32 核心
-~/.local/bin/arduino-cli config init --overwrite
-~/.local/bin/arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-~/.local/bin/arduino-cli core update-index
-~/.local/bin/arduino-cli core install esp32:esp32
+## 📁 项目目录结构
+
+```text
+├── esp32s3-wifi-csi.ino        # ESP32-S3 固件源码（25Hz Ping + 64子载波CSI + 双核云端上报）
+├── secrets.example.h           # Wi-Fi 与服务器地址配置模板（复制为 secrets.h 使用，已 gitignore）
+├── cloud/
+│   ├── app.py                  # 零依赖 Python 3 服务端（SQLite WAL + SSE + 加密推送）
+│   ├── index.html              # 毛玻璃多设备实时雷达看板（日夜模式 + Canvas图表 + 音效）
+│   └── esp32-csi-radar.service # systemd 开机自启配置（默认路径 /root/esp32-csi-radar）
+├── dashboard/                  # 可选：本地 USB 串口直连调试看板（Node.js + Python termios）
+├── images/                     # 项目封面图与 Wi-Fi CSI 原理图
+├── BLOG.md                     # 完整图文实战博客与踩坑复盘
+└── README.md                   # 本文档
 ```
 
-### 2. 编译并烧录 ESP32-S3 固件
+---
 
-修改 `esp32s3-wifi-csi.ino` 中的 `WIFI_SSID`、`WIFI_PASS` 与 `SERVER_URL`，然后执行：
+## 🚀 快速部署指南
 
-```bash
-~/.local/bin/arduino-cli compile --fqbn esp32:esp32:esp32s3 ./esp32s3-wifi-csi
-~/.local/bin/arduino-cli upload -p /dev/cu.usbserial-1440 \
-  --fqbn esp32:esp32:esp32s3:UploadSpeed=460800 ./esp32s3-wifi-csi
-```
-
-### 3. 云端部署 `systemd` 常驻服务
-
-将 `app.py` 与 `index.html` 上传至服务器 `/root/esp32-csi-radar/`，配置 `/etc/systemd/system/esp32-csi-radar.service`：
-
-```ini
-[Unit]
-Description=ESP32-S3 Wi-Fi CSI Radar Server
-After=network.target
-
-[Service]
-Type=simple
-WorkingDirectory=/root/esp32-csi-radar
-Environment=PORT=8768
-ExecStart=/usr/bin/python3 -u /root/esp32-csi-radar/app.py
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-```
-
-启动服务并设为开机自启：
+### 第一步：部署云端服务（Ubuntu / Debian Linux）
 
 ```bash
+# 1. 将 cloud 目录部署到 /root/esp32-csi-radar
+mkdir -p /root/esp32-csi-radar
+cp cloud/app.py cloud/index.html /root/esp32-csi-radar/
+cp cloud/esp32-csi-radar.service /etc/systemd/system/
+
+# 2. 启动服务并设为开机自启（默认监听 8768 端口，可在 service 文件中修改 PORT）
 systemctl daemon-reload
 systemctl enable --now esp32-csi-radar.service
+
+# 3. 验证服务与 SQLite 状态
 curl http://127.0.0.1:8768/api/health
 ```
 
+> 请确保云服务器安全组 / 防火墙已放行 `8768` 端口（TCP）。
+
+### 第二步：安装编译环境并烧录 ESP32-S3 固件
+
+1. **安装 `arduino-cli` 与 ESP32 核心**（macOS / Linux）：
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=~/.local/bin sh
+   ~/.local/bin/arduino-cli config init --overwrite
+   ~/.local/bin/arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+   ~/.local/bin/arduino-cli core update-index
+   ~/.local/bin/arduino-cli core install esp32:esp32
+   ```
+
+2. **配置 Wi-Fi 与服务器地址**：
+   ```bash
+   cp secrets.example.h secrets.h
+   # 编辑 secrets.h，填入你的 2.4GHz Wi-Fi 名称、密码与 http://<你的服务器IP>:8768/api/ingest
+   ```
+
+3. **编译并烧录到 ESP32-S3**：
+   ```bash
+   ~/.local/bin/arduino-cli compile --fqbn esp32:esp32:esp32s3 .
+   ~/.local/bin/arduino-cli upload -p /dev/cu.usbserial-1440 \
+     --fqbn esp32:esp32:esp32s3:UploadSpeed=460800 .
+   ```
+
+4. **脱离电脑运行**：烧录完成后拔掉 USB，给 ESP32-S3 插上任意普通手机充电头放房间里，浏览器打开 `http://<你的服务器IP>:8768` 即可实时查看。
+
 ---
 
-## 八、实战踩坑复盘（真实血泪经验）
+## 🛠️ 实战踩坑与常见问题（FAQ）
 
-1. **macOS 串口 `921600` 烧录丢包**：CH340/CP2102 驱动在 macOS 上跑 921600 极易报 `Unable to verify flash chip connection`，烧录时加上 `:UploadSpeed=460800` 立刻一次成功。
-2. **macOS `stty` 退出后波特率重置**：如果本地调试串口，不要用 `stty` 单独设置完再 `cat`，必须在同一进程里通过 Python `termios` 对打开的 fd 设置 `B115200`，否则关闭 fd 时驱动会回退到 9600 导致乱码。
-3. **实时 SSE 数据流把阈值滑块弹回旧值**：前端每 240ms 收到一帧 `csi` 事件，如果刚好在用户拖动滑块期间覆盖了 `<input type="range">`，就会出现滑块“回弹”的错觉。解决方法是拖动时设置一个 `threshLockedUntil` 时间锁，并在松手（`change`）时立即提交数据库。
-4. **开关同步覆盖未保存的输入框**：切换顶部推送开关触发服务端广播 `settings` 时，前端不能无条件覆写正在输入的表单字段；改用服务端加密存储 + 前端仅在输入新值时更新后，彻底解决了这个问题。
-5. **物理摆放技巧**：ESP32-S3 仅支持 **2.4GHz** Wi-Fi；将板子平放在桌面、尽量让人的活动区域位于「路由器 ↔ 板子」连线附近，远离晃动的电风扇，灵敏度和准确率最高。
+* **Q：macOS 烧录时报错 `Unable to verify flash chip connection`？**  
+  A：CH340/CP2102 驱动在 macOS 下跑 `921600` 波特率容易丢包，命令中指定 `:UploadSpeed=460800`（或 `115200`）即可稳定烧录。
+* **Q：macOS 本地调试串口输出乱码？**  
+  A：macOS 单独执行 `stty` 退出后会把串口波特率重置回 `9600`，需在同一进程内用 Python `termios` 对打开的 fd 设置 `B115200`（仓库内 `dashboard/server.js` 已内置该方案）。
+* **Q：前端拖动阈值滑块时为何曾出现回弹？**  
+  A：SSE 每 `240ms` 推送一帧实时数据，拖动期间必须加时间锁（`threshLockedUntil`）防止旧帧覆写滑块，并在松手（`change`）时立即提交 SQLite 持久化。
+* **Q：连不上 Wi-Fi？**  
+  A：ESP32-S3 仅支持 **2.4GHz** Wi-Fi，不支持纯 5GHz 频段；双频合一路由器请确保 2.4G 已开启。
+* **Q：怎么摆放灵敏度最高？**  
+  A：将板子平放在稳固桌面上，尽量让人体活动区域位于「路由器 ↔ ESP32-S3」连线附近，避开摇头风扇等持续晃动物体，在网页上微调阈值（通常 `6.0 ~ 18.0` 按环境调节）。
+* **Q：如何接入第 2、3 台 ESP32-S3？**  
+  A：无需改任何代码，直接把同一份固件烧录到新板子并通电，网页顶部设备栏会自动识别其 MAC 地址并新增设备标签，点 **✏️ 重命名** 即可区分房间。
 
 ---
 
-## 九、结语与后续可玩方向
+## 🔮 后续可扩展方向
 
-一块几十块钱的 ESP32-S3 裸板，不花一分钱买传感器，就能做出一套体验接近商业级产品的**多设备云端隔空人体雷达**。
-
-如果还想继续折腾，这套架构非常容易继续扩展：
-* **接入 Home Assistant**：把有人/无人状态通过 MQTT 或 Webhook 接入 HA，实现人来开灯、人走自动关空调；
-* **隔空呼吸监测**：在板端增加低通滤波与 FFT，把板子放在床头即可提取静卧时的呼吸频率曲线；
+* **接入 Home Assistant**：通过 MQTT 或 Webhook 把有人/无人状态接入 HA，实现人来自动开灯、人走自动关空调；
+* **隔空呼吸监测**：在板端增加低通滤波与 FFT，将板子放在床头提取静卧时的呼吸周期曲线；
 * **历史报表导出**：基于已建好的 SQLite `events` 表，一键导出每日/每周房间活跃度 CSV 报表。
 
-希望这篇实战记录能帮你把手里吃灰的 ESP32-S3 重新盘活！
+---
+
+## 📄 License
+
+MIT

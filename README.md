@@ -10,7 +10,7 @@
 
 **零传感器、零外设配件！** 只用一块 **ESP32-S3 裸板 + 家用 2.4GHz 路由器**，通过提取 Wi-Fi 物理层 **CSI（Channel State Information，64 子载波信道状态信息）** 实现隔空人体活动感应，并配套**零第三方依赖的云端多设备监控中心**。
 
-> 📖 想看更口语化的从零实战过程与踩坑复盘，请阅读图文长文：[BLOG.md](./BLOG.md)
+> 项目开源地址：https://github.com/0x024/esp32-csi-radar
 
 ---
 
@@ -62,6 +62,36 @@ flowchart LR
 
 ### 硬件端（`esp32s3-wifi-csi.ino`）
 - **双核 FreeRTOS 分离调度**：`Core 1` 专注高频 CSI 采集、振幅计算、AGC 归一化与板载 RGB LED 状态灯控制；`Core 0` 独立运行 HTTP 上报任务（`~4Hz`，长连接复用），避免公网延迟阻塞 CSI 采样。
+- **AGC 归一化 + EMA 滑动基线**：过滤边缘保护子载波（`0..5`, `59..63`）与中心直流 DC 载波（`27..37`），通过单帧均值归一化消除 Wi-Fi 芯片自动增益跳变导致的误报，静止基线稳定在 `4 ~ 5`，人挥手或走动瞬间飙升至 `15 ~ 40+`：
+
+```cpp
+// 1. 计算 64 子载波振幅并求有效子载波均值
+for (int i = 0; i < n_sc; i++) {
+  float im = (float)local.raw[2 * i];
+  float re = (float)local.raw[2 * i + 1];
+  amp[i] = sqrtf(im * im + re * re);
+  if (isActiveSubcarrier(i)) {
+    mean_amp += amp[i];
+    active_cnt++;
+  }
+}
+mean_amp /= (float)active_cnt;
+
+// 2. AGC 归一化 + EMA 滑动基线跟踪
+float diff_sum = 0.0f;
+for (int i = 0; i < n_sc; i++) {
+  float norm = amp[i] / mean_amp; // 消除 Wi-Fi 芯片 AGC 跳变
+  if (!g_baseline_init) {
+    g_baseline[i] = norm;
+  } else if (isActiveSubcarrier(i)) {
+    diff_sum += fabsf(norm - g_baseline[i]);
+    g_baseline[i] = g_baseline[i] * 0.92f + norm * 0.08f;
+  }
+}
+float instant_score = (diff_sum / (float)active_cnt) * 100.0f;
+g_score_ema = g_score_ema * 0.65f + instant_score * 0.35f;
+```
+
 - **真实物理层速率计算**：直接解析 `wifi_csi_info_t.rx_ctrl` 中的 `sig_mode`、`rate`、`mcs`、`cwb (20/40MHz)`、`sgi`，按 IEEE 802.11b/g/n 精确换算链路协商速率（`Mbps`，如 802.11n HT40 SGI 满速 `150.0 Mbps`）。
 - **多设备零配置扩容**：以芯片唯一 **MAC 地址** 自动上报身份，多块 ESP32-S3 刷入同一份固件即可全部自动注册上线。
 - **阈值双向同步**：网页端拖动每台设备的灵敏度阈值滑块后，ESP32-S3 在下次 HTTP 响应中自动同步最新 `threshold` 控制板载 RGB LED。
@@ -85,7 +115,17 @@ flowchart LR
 
 ---
 
-## 🗄️ SQLite 数据库设计
+## 🗄️ 有人状态机与 SQLite 数据库设计
+
+为了避免人在房间里连续走动时产生大量碎片记录，服务端内置了带「无人判定延迟（`hold_seconds`）」的状态机：
+
+```mermaid
+stateDiagram-v2
+    [*] --> 无人静止
+    无人静止 --> 有人活动: score > threshold<br/>创建事件入库 / 触发声音与Webhook
+    有人活动 --> 有人活动: 持续检测到扰动<br/>实时更新 peak_score 与 duration_s
+    有人活动 --> 无人静止: 连续 hold_seconds 秒无扰动<br/>关闭事件并累加今日有人时长
+```
 
 服务端自动在 `cloud/data/csi_radar.db` 初始化 SQLite 数据库，并启用 **`PRAGMA journal_mode=WAL`**（Write-Ahead Logging）提升并发读写性能与断电安全性。
 
@@ -214,16 +254,28 @@ curl http://127.0.0.1:8768/api/health
 
 ---
 
-## 🛠️ 常见问题（FAQ）
+## 🛠️ 实战踩坑与常见问题（FAQ）
 
 * **Q：macOS 烧录时报错 `Unable to verify flash chip connection`？**  
   A：CH340/CP2102 驱动在 macOS 下跑 `921600` 波特率容易丢包，命令中指定 `:UploadSpeed=460800`（或 `115200`）即可稳定烧录。
+* **Q：macOS 本地调试串口输出乱码？**  
+  A：macOS 单独执行 `stty` 退出后会把串口波特率重置回 `9600`，需在同一进程内用 Python `termios` 对打开的 fd 设置 `B115200`（仓库内 `dashboard/server.js` 已内置该方案）。
+* **Q：前端拖动阈值滑块时为何曾出现回弹？**  
+  A：SSE 每 `240ms` 推送一帧实时数据，拖动期间必须加时间锁（`threshLockedUntil`）防止旧帧覆写滑块，并在松手（`change`）时立即提交 SQLite 持久化。
 * **Q：连不上 Wi-Fi？**  
   A：ESP32-S3 仅支持 **2.4GHz** Wi-Fi，不支持纯 5GHz 频段；双频合一路由器请确保 2.4G 已开启。
 * **Q：怎么摆放灵敏度最高？**  
-  A：将板子平放在稳固桌面上，尽量让人体活动区域位于「路由器 ↔ ESP32-S3」连线附近，避开摇头风扇等持续晃动物体，在网页上微调阈值（通常 `6.0 ~ 10.0` 最佳）。
+  A：将板子平放在稳固桌面上，尽量让人体活动区域位于「路由器 ↔ ESP32-S3」连线附近，避开摇头风扇等持续晃动物体，在网页上微调阈值（通常 `6.0 ~ 18.0` 按环境调节）。
 * **Q：如何接入第 2、3 台 ESP32-S3？**  
   A：无需改任何代码，直接把同一份固件烧录到新板子并通电，网页顶部设备栏会自动识别其 MAC 地址并新增设备标签，点 **✏️ 重命名** 即可区分房间。
+
+---
+
+## 🔮 后续可扩展方向
+
+* **接入 Home Assistant**：通过 MQTT 或 Webhook 把有人/无人状态接入 HA，实现人来自动开灯、人走自动关空调；
+* **隔空呼吸监测**：在板端增加低通滤波与 FFT，将板子放在床头提取静卧时的呼吸周期曲线；
+* **历史报表导出**：基于已建好的 SQLite `events` 表，一键导出每日/每周房间活跃度 CSV 报表。
 
 ---
 
