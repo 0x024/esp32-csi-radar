@@ -67,6 +67,9 @@ flowchart LR
 - **阈值双向同步**：网页端拖动每台设备的灵敏度阈值滑块后，ESP32-S3 在下次 HTTP 响应中自动同步最新 `threshold` 控制板载 RGB LED。
 
 ### 云端与看板（`cloud/app.py` + `cloud/index.html`）
+
+![云端多设备实时雷达看板界面](./images/dashboard-preview.png)
+
 - **零第三方依赖**：后端纯 Python 3 标准库（`http.server`、`sqlite3`、`threading`、`urllib`、`hmac`、`hashlib`），无需 `pip install` 任何依赖。
 - **SQLite 持久化存储**：设备配置、自定义名称、独立阈值、全局参数与全部历史有人活动记录均写入 SQLite（WAL 模式），刷新页面或重启服务不丢失。
 - **多设备管理**：顶部磨砂毛玻璃设备切换栏实时显示每台设备状态（🟢 静止 / 🔴 有人 / ⚫ 离线），支持自定义重命名、删除及独立灵敏度调节。
