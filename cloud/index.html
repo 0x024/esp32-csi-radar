@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wi-Fi CSI 隔空雷达 · 多设备监控中心</title>
+  <style>
+    :root {
+      --bg: #080c15;
+      --surface: #101725;
+      --surface-2: #162033;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.24);
+      --text: #f1f5f9;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --purple: #a78bfa;
+      --canvas-bg: #060a12;
+      --input-bg: #0a101d;
+      --switch-off: #334155;
+      --shadow: 0 4px 20px rgba(0, 0, 0, 0.28);
+    }
+    [data-theme="light"] {
+      --bg: #f4f6fa;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.15);
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #0284c7;
+      --green: #059669;
+      --red: #dc2626;
+      --amber: #d97706;
+      --purple: #7c3aed;
+      --canvas-bg: #f8fafc;
+      --input-bg: #ffffff;
+      --switch-off: #cbd5e1;
+      --shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(ellipse 65% 38% at 18% 0%, rgba(56, 189, 248, 0.13), transparent 65%),
+        radial-gradient(ellipse 55% 35% at 82% 4%, rgba(167, 139, 250, 0.12), transparent 65%);
+      background-attachment: fixed;
+      color: var(--text);
+      min-height: 100vh;
+      transition: background-color 0.22s ease, color 0.22s ease;
+    }
+
+    /* Top Navbar */
+    .navbar {
+      position: sticky; top: 0; z-index: 30;
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      background: color-mix(in srgb, var(--surface) 84%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .navbar-inner {
+      max-width: 1280px; margin: 0 auto; padding: 11px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    }
+    .nav-left { display: flex; align-items: center; gap: 12px; }
+    .logo-badge {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(167,139,250,0.22));
+      border: 1px solid rgba(56,189,248,0.35);
+      display: flex; align-items: center; justify-content: center; font-size: 17px;
+    }
+    .brand-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+    .brand-meta { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 1px; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); display: inline-block; }
+    .dot.online { background: var(--green); box-shadow: 0 0 6px var(--green); }
+    .dot.motion { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+    .nav-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .nav-pill {
+      display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 11px;
+      border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border);
+      font-size: 12.5px; font-weight: 500; color: var(--text);
+    }
+    .switch { position: relative; display: inline-block; width: 34px; height: 19px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer; inset: 0; background: var(--switch-off);
+      border-radius: 999px; transition: 0.2s;
+    }
+    .slider:before {
+      content: ""; position: absolute; height: 13px; width: 13px; left: 3px; bottom: 3px;
+      background: #fff; border-radius: 50%; transition: 0.2s;
+    }
+    input:checked + .slider { background: var(--green); }
+    input:checked + .slider:before { transform: translateX(15px); }
+
+    .icon-btn {
+      height: 34px; padding: 0 12px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--surface-2);
+      color: var(--text); font-size: 12.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 5px; cursor: pointer; transition: 0.15s;
+    }
+    .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .icon-btn.active { background: rgba(56,189,248,0.14); border-color: rgba(56,189,248,0.45); color: var(--accent); }
+    .icon-btn.square { width: 34px; padding: 0; justify-content: center; }
+
+    /* Main Container */
+    .container { max-width: 1280px; margin: 0 auto; padding: 18px 20px 32px; display: flex; flex-direction: column; gap: 16px; }
+
+    /* Sub-bar: Frosted Glass Device Tabs + Network Capsule */
+    .subbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 10px 14px;
+      background: color-mix(in srgb, var(--surface) 64%, transparent);
+      backdrop-filter: blur(20px) saturate(165%);
+      -webkit-backdrop-filter: blur(20px) saturate(165%);
+      border: 1px solid color-mix(in srgb, var(--border-strong) 85%, rgba(255,255,255,0.12));
+      border-radius: 16px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.09), 0 8px 28px rgba(0,0,0,0.16);
+    }
+    [data-theme="light"] .subbar {
+      background: rgba(255, 255, 255, 0.68);
+      border-color: rgba(255, 255, 255, 0.85);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 6px 24px rgba(15, 23, 42, 0.06);
+    }
+    .device-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .dev-tab {
+      display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px;
+      border-radius: 10px; border: 1px solid transparent; background: transparent;
+      color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.18s;
+    }
+    .dev-tab:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--text); }
+    .dev-tab.selected {
+      background: color-mix(in srgb, var(--surface) 82%, transparent);
+      border-color: var(--border-strong); color: var(--text);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 2px 8px rgba(0,0,0,0.1);
+    }
+    .dev-tab.motion { color: var(--red); border-color: rgba(239,68,68,0.38); background: rgba(239,68,68,0.1); }
+    .dev-tag { font-size: 11px; opacity: 0.8; font-weight: 500; }
+
+    .subbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .net-info {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; color: var(--muted);
+      display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      height: 32px; padding: 0 13px; border-radius: 999px;
+      background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border: 1px solid color-mix(in srgb, var(--border-strong) 75%, rgba(255,255,255,0.1));
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+    }
+    [data-theme="light"] .net-info {
+      background: rgba(255, 255, 255, 0.72);
+      border-color: rgba(15, 23, 42, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.95);
+    }
+    .net-item { display: inline-flex; align-items: center; gap: 5px; }
+    .net-sep { width: 1px; height: 11px; background: var(--border-strong); display: inline-block; }
+    .mini-btn {
+      height: 30px; padding: 0 10px; border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
+      background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer; transition: 0.15s;
+    }
+    .mini-btn:hover { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--surface) 85%, transparent); }
+    .mini-btn.danger:hover { color: var(--red); border-color: rgba(239,68,68,0.45); }
+
+    /* Settings Modal */
+    .modal-backdrop {
+      display: none; position: fixed; inset: 0; z-index: 100;
+      background: rgba(2, 6, 23, 0.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto;
+      background: var(--surface); border: 1px solid var(--border-strong);
+      border-radius: 18px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      display: flex; flex-direction: column;
+    }
+    .modal-header {
+      padding: 16px 20px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .modal-title { font-size: 15px; font-weight: 700; color: var(--text); }
+    .modal-close {
+      width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border);
+      background: transparent; color: var(--muted); font-size: 15px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .modal-close:hover { background: var(--surface-2); color: var(--text); }
+    .modal-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 18px; }
+    .modal-section { display: flex; flex-direction: column; gap: 12px; }
+    .section-title {
+      font-size: 12px; font-weight: 700; color: var(--muted);
+      letter-spacing: 0.03em; display: flex; justify-content: space-between; align-items: center;
+    }
+    .modal-divider { height: 1px; background: var(--border); }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 520px) { .grid-3 { grid-template-columns: 1fr; } }
+    .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; }
+    .field input, .field select {
+      width: 100%; height: 38px;
+      background: var(--input-bg); border: 1px solid var(--border-strong); color: var(--text);
+      padding: 0 12px; border-radius: 10px; font-size: 13px; outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--accent); }
+    .input-row { display: flex; gap: 8px; align-items: center; }
+    .input-row input { flex: 1; min-width: 0; }
+    .modal-footer {
+      padding: 14px 20px; border-top: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      background: var(--surface-2); border-radius: 0 0 18px 18px;
+    }
+    .feedback-bar { font-size: 12px; color: var(--accent); min-height: 16px; }
+    .btn {
+      height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border-strong);
+      background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      cursor: pointer; transition: 0.15s;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { opacity: 0.9; color: #fff; }
+    .btn-danger { background: rgba(239,68,68,0.1); border-color: rgba(239,68,68,0.3); color: var(--red); }
+    .hint { font-size: 12px; color: var(--muted); }
+
+    /* KPI Grid */
+    .kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 1120px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 640px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 13px 14px;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 6px; box-shadow: var(--shadow); min-width: 0;
+    }
+    .kpi .k { font-size: 11.5px; line-height: 16px; height: 16px; color: var(--muted); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kpi .v { font-size: 18px; line-height: 24px; height: 24px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; white-space: nowrap; display: flex; align-items: center; }
+    .kpi .sub { font-size: 11px; line-height: 16px; min-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Middle Row: Radar + Waveform */
+    .grid-2 { display: grid; grid-template-columns: 310px 1fr; gap: 14px; }
+    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    /* Bottom Row: 24h Chart + 64 Subcarrier Spectrum + Events Timeline in One Row */
+    .bottom-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+    @media (max-width: 1080px) { .bottom-row { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px 18px;
+      display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); min-width: 0;
+    }
+    .card-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      font-size: 13px; font-weight: 600; color: var(--muted);
+    }
+
+    /* Radar */
+    .radar-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 6px 0; }
+    .radar-ring {
+      width: 152px; height: 152px; border-radius: 50%;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+      border: 2px solid var(--green);
+      background: radial-gradient(circle, rgba(16,185,129,0.18) 0%, rgba(16,185,129,0.02) 70%);
+      transition: all 0.25s ease;
+    }
+    .radar-ring.motion {
+      border-color: var(--red);
+      background: radial-gradient(circle, rgba(239,68,68,0.3) 0%, rgba(239,68,68,0.03) 70%);
+      box-shadow: 0 0 34px rgba(239,68,68,0.32);
+      transform: scale(1.03);
+    }
+    .radar-ring.offline { border-color: #64748b; background: radial-gradient(circle, rgba(100,116,139,0.14) 0%, transparent 70%); }
+    .radar-title { font-size: 20px; font-weight: 800; color: var(--green); }
+    .radar-ring.motion .radar-title { color: var(--red); }
+    .radar-ring.offline .radar-title { color: var(--muted); }
+    .radar-sub { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .slider-box { width: 100%; display: flex; flex-direction: column; gap: 6px; }
+    .slider-row { width: 100%; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+    .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .thresh-meta { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
+
+    canvas {
+      width: 100%; height: 224px; display: block; border-radius: 11px;
+      background: var(--canvas-bg); border: 1px solid var(--border);
+    }
+    #hourlyCanvas, #spectrumCanvas { height: 220px; }
+
+    /* Compact Events Table inside 1/3 Column */
+    .table-wrap { overflow-y: auto; overflow-x: auto; height: 220px; border: 1px solid var(--border); border-radius: 11px; background: var(--canvas-bg); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 7px 9px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; position: sticky; top: 0; background: var(--surface-2); z-index: 2; }
+    tr:hover td { background: rgba(56,189,248,0.05); }
+    .badge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 700; }
+    .badge-live { background: rgba(239,68,68,0.16); color: var(--red); border: 1px solid rgba(239,68,68,0.35); }
+    .badge-done { background: rgba(16,185,129,0.14); color: var(--green); border: 1px solid rgba(16,185,129,0.28); }
+    .empty { text-align: center; padding: 48px 12px; color: var(--muted); font-size: 12px; white-space: normal; }
+  </style>
+</head>
+<body>
+  <!-- Clean Top Navbar -->
+  <nav class="navbar">
+    <div class="navbar-inner">
+      <div class="nav-left">
+        <div class="logo-badge">📡</div>
+        <div>
+          <div class="brand-title">Wi-Fi CSI 隔空雷达</div>
+          <div class="brand-meta">
+            <span class="dot" id="navDot"></span>
+            <span id="navSummary">等待设备上线</span>
+            <span>· SQLite 持久化</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="nav-right">
+        <div class="nav-pill" title="检测到有人时播放提示音">
+          <span>🔔 声音</span>
+          <label class="switch">
+            <input type="checkbox" id="soundToggle" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="nav-pill" title="开启微信/Webhook 推送">
+          <span>📨 推送</span>
+          <label class="switch">
+            <input type="checkbox" id="webhookToggle" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <button class="icon-btn" id="openSettingsBtn">⚙️ 设置</button>
+        <button class="icon-btn square" id="themeToggleBtn" title="切换日间/夜间模式">🌙</button>
+      </div>
+    </div>
+  </nav>
+
+  <div class="container">
+    <!-- Clean Device Tabs & Network Strip -->
+    <section class="subbar">
+      <div class="device-tabs" id="deviceTabs">
+        <span class="hint">正在等待 ESP32-S3 设备上线...</span>
+      </div>
+      <div class="subbar-right">
+        <div class="net-info">
+          <span class="net-item">📶 <strong id="hdrSsid" style="color:var(--text)">--</strong></span>
+          <span class="net-sep"></span>
+          <span class="net-item" id="hdrCh">CH --</span>
+          <span class="net-sep"></span>
+          <span class="net-item" id="hdrIp">--</span>
+          <span class="net-sep"></span>
+          <span class="net-item" id="hdrMac">--</span>
+        </div>
+        <button class="mini-btn" id="renameDeviceBtn" title="给当前设备改名">✏️ 重命名</button>
+        <button class="mini-btn danger" id="deleteDeviceBtn" title="删除当前设备">🗑️</button>
+      </div>
+    </section>
+
+    <!-- Settings Modal -->
+    <div class="modal-backdrop" id="settingsPanel">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span class="modal-title">⚙️ 推送与雷达设置</span>
+          <button class="modal-close" id="closeSettingsBtn" type="button">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="modal-section">
+            <div class="section-title">
+              <span>📨 微信 / Webhook 推送</span>
+              <span id="webhookStatusText" style="font-weight:500;">状态：未触发</span>
+            </div>
+
+            <div class="field">
+              <label>推送渠道</label>
+              <select id="webhookType">
+                <option value="serverchan">Server酱 (微信推送 - 填 SendKey 或 URL)</option>
+                <option value="pushplus">PushPlus (微信推送 - 填 Token 或 URL)</option>
+                <option value="wecom">企业微信群机器人 Webhook</option>
+                <option value="dingtalk">钉钉群机器人 Webhook</option>
+                <option value="feishu">飞书群机器人 Webhook</option>
+                <option value="custom">自定义 JSON Webhook URL</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label>Webhook URL / SendKey / Token（服务端加密保存）</label>
+              <div class="input-row">
+                <input type="password" id="webhookUrl" autocomplete="off" placeholder="例如：SCTxxxx 或 Webhook URL" />
+                <button class="btn btn-danger" id="clearKeyBtn" type="button" style="height:38px;flex-shrink:0;display:none;">清空</button>
+                <button class="btn" id="testWebhookBtn" type="button" style="height:38px;flex-shrink:0;">🚀 测试</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-divider"></div>
+
+          <div class="modal-section">
+            <div class="section-title"><span>🎛️ 雷达检测参数</span></div>
+            <div class="grid-3">
+              <div class="field">
+                <label>全局默认阈值</label>
+                <input type="number" id="defaultThresholdInput" min="2" max="25" step="0.5" value="7.5" />
+              </div>
+              <div class="field">
+                <label>推送冷却 (秒)</label>
+                <input type="number" id="webhookCooldown" min="5" max="3600" value="30" />
+              </div>
+              <div class="field">
+                <label>无人延迟 (秒)</label>
+                <input type="number" id="holdSeconds" min="2" max="120" value="5" />
+              </div>
+            </div>
+          </div>
+
+          <div class="feedback-bar" id="saveFeedback"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn" id="testSoundBtn" type="button">🔊 试听提示音</button>
+          <div style="display:flex;gap:8px;">
+            <button class="btn" id="cancelSettingsBtn" type="button">关闭</button>
+            <button class="btn btn-primary" id="saveSettingsBtn" type="button">💾 保存配置</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6 KPI Cards -->
+    <section class="kpi-grid">
+      <div class="kpi">
+        <div class="k">当前感应状态</div>
+        <div class="v" id="kpiState" style="color:var(--muted)">等待数据</div>
+        <div class="sub" id="kpiStateSub">未检测到人体活动</div>
+      </div>
+      <div class="kpi">
+        <div class="k">今日有人次数</div>
+        <div class="v" id="kpiTriggers" style="color:var(--accent)">0 次</div>
+        <div class="sub" id="kpiLastSeen">最近 --</div>
+      </div>
+      <div class="kpi">
+        <div class="k">今日累计有人时长</div>
+        <div class="v" id="kpiOccupied" style="color:var(--purple)">0秒</div>
+        <div class="sub" id="kpiDay">--</div>
+      </div>
+      <div class="kpi">
+        <div class="k">Wi-Fi 与信号</div>
+        <div class="v" id="kpiRssi">-- dBm</div>
+        <div class="sub" id="kpiWifiSub">--</div>
+      </div>
+      <div class="kpi">
+        <div class="k">Wi-Fi 协商速率</div>
+        <div class="v" id="kpiMbps" style="color:var(--accent)">-- Mbps</div>
+        <div class="sub" id="kpiMbpsSub">PHY 速率</div>
+      </div>
+      <div class="kpi">
+        <div class="k">设备运行与采样</div>
+        <div class="v" id="kpiHz">0 Hz</div>
+        <div class="sub" id="kpiUptime">--</div>
+      </div>
+    </section>
+
+    <!-- Middle Row: Radar + Waveform -->
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <span id="radarCardTitle">实时雷达状态</span>
+          <span id="serverClock">--:--:--</span>
+        </div>
+        <div class="radar-wrap">
+          <div class="radar-ring offline" id="radarRing">
+            <div class="radar-title" id="radarTitle">等待连接</div>
+            <div class="radar-sub" id="radarSub">扰动 0.0</div>
+          </div>
+          <div class="slider-box">
+            <div class="slider-row">
+              <span>触发阈值</span>
+              <input type="range" id="threshSlider" min="2" max="25" step="0.5" value="7.5" />
+              <strong id="threshText" style="color:var(--text);min-width:32px;text-align:right;">7.5</strong>
+            </div>
+            <div class="thresh-meta">
+              <span id="threshSaveHint">已同步至数据库与板载灯</span>
+              <button class="mini-btn" id="setDefaultThreshBtn" style="height:22px;font-size:11px;padding:0 7px;">设为全局默认</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span>实时运动扰动波形（挥手 / 走动观察峰值）</span>
+          <span style="color:var(--amber)">虚线 = 当前触发阈值</span>
+        </div>
+        <canvas id="waveCanvas"></canvas>
+      </div>
+    </section>
+
+    <!-- Bottom Row: 24h Chart + 64 Subcarrier Spectrum + Events Timeline -->
+    <section class="bottom-row">
+      <div class="card">
+        <div class="card-head">
+          <span>今日 24h 活跃分布</span>
+          <span>次/小时</span>
+        </div>
+        <canvas id="hourlyCanvas"></canvas>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span>64 子载波 CSI 振幅谱</span>
+          <span>2.4GHz OFDM</span>
+        </div>
+        <canvas id="spectrumCanvas"></canvas>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span id="eventsTitle" style="color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🕒 有人活动历史</span>
+          <button class="mini-btn danger" id="clearEventsBtn" style="flex-shrink:0;">清空</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>状态</th>
+                <th>开始时间</th>
+                <th>时长</th>
+                <th>峰值</th>
+              </tr>
+            </thead>
+            <tbody id="eventsBody">
+              <tr><td colspan="4" class="empty">暂无有人活动记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    const waveCanvas = $('waveCanvas');
+    const hourlyCanvas = $('hourlyCanvas');
+    const specCanvas = $('spectrumCanvas');
+    const wCtx = waveCanvas.getContext('2d');
+    const hCtx = hourlyCanvas.getContext('2d');
+    const sCtx = specCanvas.getContext('2d');
+
+    const MAX_POINTS = 180;
+    let settings = {
+      default_threshold: 7.5, hold_seconds: 5, sound_enabled: true,
+      webhook_enabled: false, webhook_type: 'serverchan', webhook_configured: false, webhook_url_masked: '', webhook_cooldown: 30
+    };
+    let devices = {};
+    let selectedId = null;
+    let audioCtx = null;
+    let threshLockedUntil = 0; // Prevents SSE frames from snapping slider back while dragging/saving
+
+    // Day / Night Theme
+    function applyTheme(theme) {
+      const isLight = theme === 'light';
+      document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
+      $('themeToggleBtn').textContent = isLight ? '☀️' : '🌙';
+      try { localStorage.setItem('csi_theme', isLight ? 'light' : 'dark'); } catch (_) {}
+    }
+    applyTheme((() => { try { return localStorage.getItem('csi_theme'); } catch (_) { return null; } })() || 'dark');
+    $('themeToggleBtn').addEventListener('click', () => {
+      applyTheme(document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light');
+    });
+
+    function playAlertSound() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!audioCtx) audioCtx = new AC();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, now);
+        osc.frequency.exponentialRampToValueAtTime(1320, now + 0.14);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.22, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.3);
+      } catch (_) {}
+    }
+
+    function fmtDuration(sec) {
+      sec = Math.max(0, Math.round(sec || 0));
+      if (sec < 60) return `${sec}秒`;
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      if (m < 60) return `${m}分${s}秒`;
+      const h = Math.floor(m / 60);
+      return `${h}时${m % 60}分`;
+    }
+
+    function fmtShortSeen(seenStr, todayDay) {
+      if (!seenStr || seenStr === '--') return '--';
+      if (todayDay && seenStr.startsWith(todayDay + ' ')) return seenStr.slice(todayDay.length + 1);
+      return seenStr.length >= 16 ? seenStr.slice(5) : seenStr;
+    }
+
+    function rssiLabel(rssi) {
+      if (!rssi || rssi === 0) return '--';
+      if (rssi >= -55) return '极强';
+      if (rssi >= -67) return '良好';
+      if (rssi >= -78) return '一般';
+      return '较弱';
+    }
+
+    function ensureLocalDevice(id, seed = {}) {
+      if (!devices[id]) {
+        devices[id] = {
+          id,
+          name: seed.name || `ESP32-S3 (${id.replace(/:/g, '').slice(-4)})`,
+          threshold: seed.threshold ?? settings.default_threshold ?? 7.5,
+          online: !!seed.online,
+          present: !!seed.present,
+          device: seed.device || { mac: id, ssid: '--', ip: '--', channel: 0, rssi: 0, amp: new Array(64).fill(0) },
+          stats: seed.stats || { today_triggers: 0, today_occupied_sec: 0, today_peak_score: 0, last_seen_str: '--', hourly_triggers: new Array(24).fill(0) },
+          active_event: seed.active_event || null,
+          events: seed.events || [],
+          scoreHistory: new Array(MAX_POINTS).fill(0),
+          rawHistory: new Array(MAX_POINTS).fill(0),
+        };
+        if (Array.isArray(seed.history) && seed.history.length) {
+          seed.history.slice(-MAX_POINTS).forEach((p, idx, arr) => {
+            const pos = MAX_POINTS - arr.length + idx;
+            devices[id].scoreHistory[pos] = p.score || 0;
+            devices[id].rawHistory[pos] = p.raw ?? p.score ?? 0;
+          });
+        }
+      }
+      return devices[id];
+    }
+
+    function currentDev() {
+      return selectedId && devices[selectedId] ? devices[selectedId] : null;
+    }
+
+    function selectDevice(id) {
+      if (!devices[id]) return;
+      selectedId = id;
+      try { localStorage.setItem('csi_selected_dev', id); } catch (_) {}
+      renderDeviceBar();
+      renderSelectedDevice(true);
+    }
+
+    function renderDeviceBar() {
+      const ids = Object.keys(devices);
+      const onlineCnt = ids.filter((id) => devices[id].online).length;
+      const anyMotion = ids.some((id) => devices[id].online && devices[id].present);
+
+      $('navSummary').textContent = ids.length ? `在线 ${onlineCnt} / 共 ${ids.length} 台` : '等待设备上线';
+      $('navDot').className = 'dot' + (anyMotion ? ' motion' : (onlineCnt > 0 ? ' online' : ''));
+
+      const tabs = $('deviceTabs');
+      if (!ids.length) {
+        tabs.innerHTML = '<span class="hint">正在等待 ESP32-S3 设备上线...</span>';
+        return;
+      }
+
+      tabs.innerHTML = ids.map((id) => {
+        const d = devices[id];
+        const cls = ['dev-tab', id === selectedId ? 'selected' : '', (d.online && d.present) ? 'motion' : ''].filter(Boolean).join(' ');
+        const dotCls = 'dot' + (d.online ? (d.present ? ' motion' : ' online') : '');
+        const tag = !d.online ? '离线' : (d.present ? '有人!' : '静止');
+        return `<button class="${cls}" data-id="${id}"><span class="${dotCls}"></span><span>${d.name}</span><span class="dev-tag">${tag}</span></button>`;
+      }).join('');
+
+      tabs.querySelectorAll('.dev-tab').forEach((btn) => {
+        btn.addEventListener('click', () => selectDevice(btn.dataset.id));
+      });
+    }
+
+    function renderEvents(d) {
+      const tbody = $('eventsBody');
+      const evs = d?.events || [];
+      $('eventsTitle').textContent = d ? `🕒 [${d.name}] 活动历史` : '🕒 活动历史';
+      if (!evs.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无有人活动记录</td></tr>';
+        return;
+      }
+      tbody.innerHTML = evs.slice(0, 60).map((ev) => {
+        const shortTime = (ev.start_str || '').slice(5); // MM-DD HH:MM:SS
+        return `
+        <tr title="开始: ${ev.start_str} | 结束: ${ev.end_str || '进行中'} | Wi-Fi: ${ev.ssid || '--'} (${ev.rssi || '--'} dBm)">
+          <td>${ev.active ? '<span class="badge badge-live">活动中</span>' : '<span class="badge badge-done">结束</span>'}</td>
+          <td style="font-variant-numeric:tabular-nums;font-weight:600;">${shortTime}</td>
+          <td>${fmtDuration(ev.duration_s)}</td>
+          <td style="color:var(--amber);font-weight:700;">${Number(ev.peak_score || 0).toFixed(1)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    function renderSelectedDevice(forceSlider = false) {
+      const d = currentDev();
+      if (!d) return;
+
+      const dev = d.device || {};
+      const st = d.stats || {};
+
+      if (forceSlider || Date.now() > threshLockedUntil) {
+        $('threshSlider').value = d.threshold ?? 7.5;
+        $('threshText').textContent = Number(d.threshold ?? 7.5).toFixed(1);
+      }
+      $('radarCardTitle').textContent = `实时雷达 · ${d.name}`;
+
+      $('hdrSsid').textContent = dev.ssid || '--';
+      $('hdrIp').textContent = dev.ip || '--';
+      $('hdrCh').textContent = dev.channel ? `CH ${dev.channel}` : 'CH --';
+      $('hdrMac').textContent = dev.mac || d.id;
+
+      const mbpsVal = Number(dev.phy_mbps || 0);
+      $('kpiRssi').textContent = dev.rssi ? `${dev.rssi} dBm` : '-- dBm';
+      $('kpiWifiSub').textContent = `${dev.ssid || '--'} · ${rssiLabel(dev.rssi)}`;
+      $('kpiMbps').textContent = mbpsVal > 0 ? `${mbpsVal.toFixed(1)} Mbps` : '-- Mbps';
+      $('kpiMbpsSub').textContent = dev.channel ? `CH ${dev.channel} · 2.4GHz` : 'PHY 速率';
+      $('kpiHz').textContent = `${Number(dev.hz || 0).toFixed(1)} Hz`;
+      $('kpiUptime').textContent = `${fmtDuration(dev.uptime_s)} · ${Math.round((dev.free_heap || 0) / 1024)}KB`;
+      $('kpiUptime').title = `连续运行 ${fmtDuration(dev.uptime_s)} · 剩余内存 ${Math.round((dev.free_heap || 0) / 1024)} KB`;
+
+      $('kpiTriggers').textContent = `${st.today_triggers || 0} 次`;
+      $('kpiLastSeen').textContent = `最近 ${fmtShortSeen(st.last_seen_str, st.day)}`;
+      $('kpiLastSeen').title = st.last_seen_str || '--';
+      $('kpiOccupied').textContent = fmtDuration(st.today_occupied_sec || 0);
+      $('kpiDay').textContent = st.day || '--';
+
+      const ring = $('radarRing');
+      ring.classList.toggle('offline', !d.online);
+      ring.classList.toggle('motion', d.online && d.present);
+
+      if (!d.online) {
+        $('radarTitle').textContent = '设备离线';
+        $('radarSub').textContent = '等待 ESP32-S3 上报';
+        $('kpiState').textContent = '设备离线';
+        $('kpiState').style.color = 'var(--muted)';
+        $('kpiStateSub').textContent = '请检查供电与 Wi-Fi';
+      } else if (d.present) {
+        const dur = d.active_event ? fmtDuration(d.active_event.duration_s) : '刚刚';
+        $('radarTitle').textContent = '检测到有人!';
+        $('radarSub').textContent = `持续 ${dur} · 扰动 ${Number(dev.score || 0).toFixed(1)}`;
+        $('kpiState').textContent = '有人活动';
+        $('kpiState').style.color = 'var(--red)';
+        $('kpiStateSub').textContent = `已持续 ${dur}`;
+      } else {
+        $('radarTitle').textContent = '无人静止';
+        $('radarSub').textContent = `扰动 ${Number(dev.score || 0).toFixed(1)}`;
+        $('kpiState').textContent = '无人静止';
+        $('kpiState').style.color = 'var(--green)';
+        $('kpiStateSub').textContent = '环境信号平稳';
+      }
+
+      renderEvents(d);
+    }
+
+    function applySettingsUI(cfg) {
+      settings = { ...settings, ...cfg };
+      $('soundToggle').checked = !!settings.sound_enabled;
+      $('webhookToggle').checked = !!settings.webhook_enabled;
+      if (document.activeElement !== $('webhookType')) {
+        $('webhookType').value = settings.webhook_type || 'serverchan';
+      }
+      if (settings.webhook_configured) {
+        $('webhookUrl').placeholder = `🔒 已加密保存 (${settings.webhook_url_masked || '••••'}) · 留空保持不变`;
+        $('clearKeyBtn').style.display = 'inline-flex';
+      } else {
+        $('webhookUrl').placeholder = '例如：SCTxxxx 或 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...';
+        $('clearKeyBtn').style.display = 'none';
+      }
+      if (document.activeElement !== $('webhookCooldown')) {
+        $('webhookCooldown').value = settings.webhook_cooldown ?? 30;
+      }
+      if (document.activeElement !== $('holdSeconds')) {
+        $('holdSeconds').value = settings.hold_seconds ?? 5;
+      }
+      if (document.activeElement !== $('defaultThresholdInput')) {
+        $('defaultThresholdInput').value = settings.default_threshold ?? 7.5;
+      }
+    }
+
+    async function saveSettings(partial) {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(partial),
+      });
+      return res.json();
+    }
+
+    // Controls
+    const closeSettings = () => {
+      $('settingsPanel').classList.remove('open');
+      $('openSettingsBtn').classList.remove('active');
+    };
+    $('openSettingsBtn').addEventListener('click', () => {
+      const open = $('settingsPanel').classList.toggle('open');
+      $('openSettingsBtn').classList.toggle('active', open);
+    });
+    $('closeSettingsBtn').addEventListener('click', closeSettings);
+    $('cancelSettingsBtn').addEventListener('click', closeSettings);
+    $('settingsPanel').addEventListener('click', (e) => {
+      if (e.target === $('settingsPanel')) closeSettings();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeSettings();
+    });
+
+    $('testSoundBtn').addEventListener('click', () => playAlertSound());
+
+    $('soundToggle').addEventListener('change', (e) => {
+      if (e.target.checked) playAlertSound();
+      settings.sound_enabled = e.target.checked;
+      saveSettings({ sound_enabled: e.target.checked });
+    });
+
+    $('webhookToggle').addEventListener('change', (e) => {
+      const enabled = e.target.checked;
+      settings.webhook_enabled = enabled;
+      saveSettings({ webhook_enabled: enabled });
+    });
+
+    // Auto-save newly typed webhook key/type encrypted on change
+    $('webhookUrl').addEventListener('change', async () => {
+      const urlVal = $('webhookUrl').value.trim();
+      if (!urlVal) return;
+      const typeVal = $('webhookType').value;
+      const res = await saveSettings({ webhook_type: typeVal, webhook_url: urlVal });
+      $('webhookUrl').value = '';
+      if (res.settings) applySettingsUI(res.settings);
+      $('saveFeedback').textContent = '🔒 Key 已加密保存到 SQLite 数据库';
+    });
+
+    $('webhookType').addEventListener('change', () => {
+      saveSettings({ webhook_type: $('webhookType').value });
+    });
+
+    $('clearKeyBtn').addEventListener('click', async () => {
+      if (!confirm('确认清空已保存的加密 Key 吗？')) return;
+      const res = await saveSettings({ clear_webhook_url: true });
+      $('webhookUrl').value = '';
+      if (res.settings) applySettingsUI(res.settings);
+      $('saveFeedback').textContent = '已清空 Key。';
+    });
+
+    // Rock-solid threshold saving (locks SSE overwrite while dragging & persists immediately)
+    let threshTimer = null;
+    async function commitThreshold(val, setAsDefault = false) {
+      const d = currentDev();
+      if (!d) return;
+      d.threshold = val;
+      threshLockedUntil = Date.now() + 2000;
+      $('threshSaveHint').textContent = '正在保存到数据库...';
+      await saveSettings({ device_id: d.id, threshold: val, set_as_default: setAsDefault });
+      $('threshSaveHint').textContent = setAsDefault ? `✅ 已设为全局默认 (${val.toFixed(1)})` : `✅ 已保存 (${val.toFixed(1)})`;
+    }
+
+    $('threshSlider').addEventListener('input', (e) => {
+      const d = currentDev();
+      if (!d) return;
+      const val = parseFloat(e.target.value);
+      threshLockedUntil = Date.now() + 2500;
+      d.threshold = val;
+      $('threshText').textContent = val.toFixed(1);
+      $('threshSaveHint').textContent = '松手自动保存...';
+      clearTimeout(threshTimer);
+      threshTimer = setTimeout(() => commitThreshold(val, false), 350);
+    });
+
+    $('threshSlider').addEventListener('change', (e) => {
+      clearTimeout(threshTimer);
+      commitThreshold(parseFloat(e.target.value), false);
+    });
+
+    $('setDefaultThreshBtn').addEventListener('click', () => {
+      const val = parseFloat($('threshSlider').value);
+      commitThreshold(val, true);
+    });
+
+    $('renameDeviceBtn').addEventListener('click', async () => {
+      const d = currentDev();
+      if (!d) return;
+      const newName = prompt(`给设备 ${d.id} 设置新名称（例如：客厅、书房、门口）：`, d.name);
+      if (!newName || !newName.trim()) return;
+      await fetch('/api/device/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_id: d.id, name: newName.trim() }),
+      });
+    });
+
+    $('deleteDeviceBtn').addEventListener('click', async () => {
+      const d = currentDev();
+      if (!d) return;
+      if (!confirm(`确认删除设备 [${d.name}] 及其历史记录吗？（如果设备仍在线，下次上报会自动重新出现）`)) return;
+      await fetch('/api/device/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_id: d.id }),
+      });
+    });
+
+    $('saveSettingsBtn').addEventListener('click', async () => {
+      const payload = {
+        default_threshold: parseFloat($('defaultThresholdInput').value || '7.5'),
+        webhook_type: $('webhookType').value,
+        webhook_cooldown: parseInt($('webhookCooldown').value || '30', 10),
+        hold_seconds: parseInt($('holdSeconds').value || '5', 10),
+      };
+      const typedUrl = $('webhookUrl').value.trim();
+      if (typedUrl) payload.webhook_url = typedUrl;
+      const res = await saveSettings(payload);
+      if (typedUrl) $('webhookUrl').value = '';
+      if (res.settings) applySettingsUI(res.settings);
+      $('saveFeedback').textContent = '✅ 配置已加密保存到 SQLite 数据库！';
+    });
+
+    $('testWebhookBtn').addEventListener('click', async () => {
+      $('saveFeedback').textContent = '正在发送测试推送...';
+      const body = { webhook_type: $('webhookType').value };
+      const typedUrl = $('webhookUrl').value.trim();
+      if (typedUrl) body.webhook_url = typedUrl;
+      const res = await fetch('/api/test-webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (typedUrl) $('webhookUrl').value = '';
+      if (data.settings) applySettingsUI(data.settings);
+      $('saveFeedback').textContent = data.ok ? `✅ 测试成功：${data.message}` : `❌ 测试失败：${data.message}`;
+    });
+
+    $('clearEventsBtn').addEventListener('click', async () => {
+      const d = currentDev();
+      if (!d || !confirm(`确认清空 [${d.name}] 的历史记录吗？`)) return;
+      await fetch('/api/clear-events', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_id: d.id }),
+      });
+    });
+
+    // Canvas
+    function resizeCanvas(c) {
+      const dpr = window.devicePixelRatio || 1;
+      const r = c.getBoundingClientRect();
+      c.width = Math.max(1, Math.floor(r.width * dpr));
+      c.height = Math.max(1, Math.floor(r.height * dpr));
+      c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    function resizeAll() { resizeCanvas(waveCanvas); resizeCanvas(hourlyCanvas); resizeCanvas(specCanvas); }
+    window.addEventListener('resize', resizeAll);
+    resizeAll();
+
+    function drawWave() {
+      const d = currentDev();
+      const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+      const w = waveCanvas.getBoundingClientRect().width;
+      const h = waveCanvas.getBoundingClientRect().height;
+      wCtx.clearRect(0, 0, w, h);
+
+      const padL = 44, padR = 14, padT = 22, padB = 26;
+      const plotW = Math.max(10, w - padL - padR);
+      const plotH = Math.max(10, h - padT - padB);
+      const gridColor = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.1)';
+      const axisColor = isLight ? '#64748b' : '#94a3b8';
+
+      const thresh = d ? (d.threshold ?? 7.5) : 7.5;
+      const maxRaw = d ? Math.max(...d.scoreHistory, ...d.rawHistory) : 0;
+      const maxY = Math.ceil(Math.max(25, thresh * 2.1, maxRaw * 1.15) / 5) * 5;
+
+      // Y-axis grid & ticks
+      wCtx.font = '10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      wCtx.textAlign = 'right';
+      wCtx.textBaseline = 'middle';
+      const ySteps = 4;
+      for (let i = 0; i <= ySteps; i++) {
+        const val = (maxY / ySteps) * (ySteps - i);
+        const y = padT + (plotH / ySteps) * i;
+        wCtx.strokeStyle = gridColor;
+        wCtx.lineWidth = 1;
+        wCtx.beginPath(); wCtx.moveTo(padL, y); wCtx.lineTo(w - padR, y); wCtx.stroke();
+        wCtx.fillStyle = axisColor;
+        wCtx.fillText(val.toFixed(0), padL - 7, y);
+      }
+
+      // Y-axis unit label & legend
+      wCtx.textAlign = 'left';
+      wCtx.textBaseline = 'top';
+      wCtx.fillStyle = axisColor;
+      wCtx.fillText('单位: 扰动指数 (Δ%)', padL, 5);
+      wCtx.textAlign = 'right';
+      wCtx.fillText('实线: 平滑值  淡线: 瞬时值', w - padR, 5);
+
+      // X-axis time ticks (~45s window at ~4Hz)
+      const xLabels = ['-45s', '-30s', '-15s', '现在'];
+      wCtx.textBaseline = 'bottom';
+      xLabels.forEach((lbl, idx) => {
+        const x = padL + (plotW * idx) / (xLabels.length - 1);
+        wCtx.textAlign = idx === 0 ? 'left' : (idx === xLabels.length - 1 ? 'right' : 'center');
+        wCtx.fillStyle = axisColor;
+        wCtx.fillText(lbl, x, h - 5);
+      });
+
+      if (!d) return;
+
+      // Threshold dashed line + badge
+      const ty = padT + plotH - (thresh / maxY) * plotH;
+      wCtx.save();
+      wCtx.setLineDash([6, 5]);
+      wCtx.strokeStyle = isLight ? 'rgba(217,119,6,0.9)' : 'rgba(245,158,11,0.85)';
+      wCtx.lineWidth = 1.5;
+      wCtx.beginPath(); wCtx.moveTo(padL, ty); wCtx.lineTo(w - padR, ty); wCtx.stroke();
+      wCtx.restore();
+
+      wCtx.fillStyle = isLight ? '#d97706' : '#fbbf24';
+      wCtx.textAlign = 'right';
+      wCtx.textBaseline = 'bottom';
+      wCtx.fillText(`阈值 ${thresh.toFixed(1)}`, w - padR - 4, Math.max(padT + 12, ty - 3));
+
+      // Raw trace
+      wCtx.strokeStyle = isLight ? 'rgba(2,132,199,0.22)' : 'rgba(56,189,248,0.24)';
+      wCtx.lineWidth = 1.1;
+      wCtx.beginPath();
+      for (let i = 0; i < d.scoreHistory.length; i++) {
+        const x = padL + (i / (d.scoreHistory.length - 1)) * plotW;
+        const y = padT + plotH - (Math.min(maxY, d.rawHistory[i] || 0) / maxY) * plotH;
+        if (i === 0) wCtx.moveTo(x, y); else wCtx.lineTo(x, y);
+      }
+      wCtx.stroke();
+
+      // Smoothed score curve
+      wCtx.strokeStyle = d.present ? (isLight ? '#dc2626' : '#ef4444') : (isLight ? '#0284c7' : '#38bdf8');
+      wCtx.lineWidth = 2.4;
+      wCtx.beginPath();
+      for (let i = 0; i < d.scoreHistory.length; i++) {
+        const x = padL + (i / (d.scoreHistory.length - 1)) * plotW;
+        const y = padT + plotH - (Math.min(maxY, d.scoreHistory[i] || 0) / maxY) * plotH;
+        if (i === 0) wCtx.moveTo(x, y); else wCtx.lineTo(x, y);
+      }
+      wCtx.stroke();
+    }
+
+    function drawHourly() {
+      const d = currentDev();
+      const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+      const w = hourlyCanvas.getBoundingClientRect().width;
+      const h = hourlyCanvas.getBoundingClientRect().height;
+      hCtx.clearRect(0, 0, w, h);
+
+      const padL = 38, padR = 12, padT = 22, padB = 26;
+      const plotW = Math.max(10, w - padL - padR);
+      const plotH = Math.max(10, h - padT - padB);
+      const gridColor = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.1)';
+      const axisColor = isLight ? '#64748b' : '#94a3b8';
+
+      const hourly = d?.stats?.hourly_triggers || new Array(24).fill(0);
+      const maxV = Math.max(4, Math.ceil(Math.max(...hourly) / 2) * 2);
+      const curHour = new Date().getHours();
+
+      hCtx.font = '10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      hCtx.textAlign = 'right';
+      hCtx.textBaseline = 'middle';
+      const ySteps = 4;
+      for (let i = 0; i <= ySteps; i++) {
+        const val = (maxV / ySteps) * (ySteps - i);
+        const y = padT + (plotH / ySteps) * i;
+        hCtx.strokeStyle = gridColor;
+        hCtx.lineWidth = 1;
+        hCtx.beginPath(); hCtx.moveTo(padL, y); hCtx.lineTo(w - padR, y); hCtx.stroke();
+        hCtx.fillStyle = axisColor;
+        hCtx.fillText(Number.isInteger(val) ? String(val) : val.toFixed(1), padL - 6, y);
+      }
+
+      hCtx.textAlign = 'left';
+      hCtx.textBaseline = 'top';
+      hCtx.fillStyle = axisColor;
+      hCtx.fillText('单位: 次数 (次/小时)', padL, 5);
+      hCtx.textAlign = 'right';
+      hCtx.fillText('蓝色: 当前小时', w - padR, 5);
+
+      const bw = plotW / 24;
+      for (let i = 0; i < 24; i++) {
+        const val = hourly[i] || 0;
+        const bh = (val / maxV) * plotH;
+        const x = padL + i * bw + 2.5;
+        const barW = Math.max(3, bw - 5);
+        const y = padT + plotH - bh;
+
+        hCtx.fillStyle = i === curHour
+          ? (isLight ? '#0284c7' : '#38bdf8')
+          : (val > 0 ? (isLight ? 'rgba(124,58,237,0.82)' : 'rgba(167,139,250,0.85)') : (isLight ? 'rgba(148,163,184,0.22)' : 'rgba(100,116,139,0.18)'));
+        hCtx.fillRect(x, val > 0 ? y : padT + plotH - 2, barW, val > 0 ? bh : 2);
+
+        if (val > 0) {
+          hCtx.fillStyle = isLight ? '#0f172a' : '#e2e8f0';
+          hCtx.textAlign = 'center';
+          hCtx.textBaseline = 'bottom';
+          hCtx.fillText(String(val), x + barW / 2, y - 2);
+        }
+
+        if (i % 4 === 0 || i === 23) {
+          hCtx.fillStyle = axisColor;
+          hCtx.textAlign = 'center';
+          hCtx.textBaseline = 'bottom';
+          hCtx.fillText(`${String(i).padStart(2, '0')}h`, x + barW / 2, h - 5);
+        }
+      }
+    }
+
+    function drawSpectrum() {
+      const d = currentDev();
+      const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+      const w = specCanvas.getBoundingClientRect().width;
+      const h = specCanvas.getBoundingClientRect().height;
+      sCtx.clearRect(0, 0, w, h);
+
+      const padL = 38, padR = 12, padT = 22, padB = 26;
+      const plotW = Math.max(10, w - padL - padR);
+      const plotH = Math.max(10, h - padT - padB);
+      const gridColor = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.1)';
+      const axisColor = isLight ? '#64748b' : '#94a3b8';
+
+      const amp = d?.device?.amp || new Array(64).fill(0);
+      const n = amp.length || 64;
+      const maxA = Math.ceil(Math.max(30, ...amp) * 1.15 / 10) * 10;
+
+      sCtx.font = '10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      sCtx.textAlign = 'right';
+      sCtx.textBaseline = 'middle';
+      const ySteps = 3;
+      for (let i = 0; i <= ySteps; i++) {
+        const val = (maxA / ySteps) * (ySteps - i);
+        const y = padT + (plotH / ySteps) * i;
+        sCtx.strokeStyle = gridColor;
+        sCtx.lineWidth = 1;
+        sCtx.beginPath(); sCtx.moveTo(padL, y); sCtx.lineTo(w - padR, y); sCtx.stroke();
+        sCtx.fillStyle = axisColor;
+        sCtx.fillText(val.toFixed(0), padL - 6, y);
+      }
+
+      sCtx.textAlign = 'left';
+      sCtx.textBaseline = 'top';
+      sCtx.fillStyle = axisColor;
+      sCtx.fillText('单位: CSI 振幅 (幅值)', padL, 5);
+      sCtx.textAlign = 'right';
+      sCtx.fillText('彩色: 有效子载波  灰色: 保护/DC载波', w - padR, 5);
+
+      const bw = plotW / n;
+      for (let i = 0; i < n; i++) {
+        const active = !(i <= 5 || i >= 59 || (i >= 27 && i <= 37));
+        const bh = (Math.min(maxA, amp[i] || 0) / maxA) * plotH;
+        const x = padL + i * bw + 0.8;
+        sCtx.fillStyle = active
+          ? (d?.present ? (isLight ? 'rgba(220,38,38,0.85)' : 'rgba(239,68,68,0.85)') : (isLight ? 'rgba(2,132,199,0.82)' : 'rgba(56,189,248,0.82)'))
+          : (isLight ? 'rgba(148,163,184,0.28)' : 'rgba(100,116,139,0.24)');
+        sCtx.fillRect(x, padT + plotH - bh, Math.max(1.5, bw - 1.6), bh);
+      }
+
+      // X-axis subcarrier indices
+      const ticks = [[0, '#0'], [16, '#16'], [32, '#32(DC)'], [48, '#48'], [63, '#63']];
+      sCtx.fillStyle = axisColor;
+      sCtx.textBaseline = 'bottom';
+      ticks.forEach(([idx, label]) => {
+        const x = padL + (idx / (n - 1)) * plotW;
+        sCtx.textAlign = idx === 0 ? 'left' : (idx === 63 ? 'right' : 'center');
+        sCtx.fillText(label, x, h - 5);
+      });
+    }
+
+    function loop() {
+      drawWave();
+      drawHourly();
+      drawSpectrum();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    async function init() {
+      const res = await fetch('/api/state');
+      const data = await res.json();
+      applySettingsUI(data.settings || {});
+      if (data.last_webhook_status) $('webhookStatusText').textContent = `最近推送：${data.last_webhook_status}`;
+
+      Object.entries(data.devices || {}).forEach(([id, snap]) => ensureLocalDevice(id, snap));
+      const ids = Object.keys(devices);
+      const savedSel = (() => { try { return localStorage.getItem('csi_selected_dev'); } catch (_) { return null; } })();
+      selectedId = (savedSel && devices[savedSel]) ? savedSel : (ids[0] || null);
+      renderDeviceBar();
+      renderSelectedDevice(true);
+
+      const es = new EventSource('/events');
+      es.addEventListener('csi', (e) => {
+        const msg = JSON.parse(e.data);
+        const id = msg.device_id;
+        if (!id) return;
+        const isNew = !devices[id];
+        const d = ensureLocalDevice(id, msg);
+        const prevState = `${d.online}-${d.present}`;
+
+        d.name = msg.name || d.name;
+        if (id !== selectedId || Date.now() > threshLockedUntil) {
+          d.threshold = msg.threshold ?? d.threshold;
+        }
+        d.online = !!msg.online;
+        d.present = !!msg.present;
+        d.device = msg.device || d.device;
+        d.stats = msg.stats || d.stats;
+        d.active_event = msg.active_event || null;
+
+        d.scoreHistory.push(d.device.score || 0);
+        if (d.scoreHistory.length > MAX_POINTS) d.scoreHistory.shift();
+        d.rawHistory.push(d.device.raw ?? d.device.score ?? 0);
+        if (d.rawHistory.length > MAX_POINTS) d.rawHistory.shift();
+
+        if (d.active_event && d.events.length && d.events[0].id === d.active_event.id) {
+          d.events[0] = d.active_event;
+        }
+
+        if (!selectedId) selectedId = id;
+        if (isNew || prevState !== `${d.online}-${d.present}`) renderDeviceBar();
+        if (id === selectedId) {
+          if (msg.server_time) $('serverClock').textContent = msg.server_time;
+          renderSelectedDevice(false);
+        }
+      });
+
+      es.addEventListener('event_new', (e) => {
+        const msg = JSON.parse(e.data);
+        const d = devices[msg.device_id];
+        if (d && msg.event) {
+          d.events.unshift(msg.event);
+          d.events = d.events.slice(0, 100);
+          if (msg.device_id === selectedId) renderEvents(d);
+          if (settings.sound_enabled) playAlertSound();
+        }
+      });
+
+      es.addEventListener('event_update', (e) => {
+        const msg = JSON.parse(e.data);
+        const d = devices[msg.device_id];
+        if (d) {
+          if (msg.event) {
+            const idx = d.events.findIndex((x) => x.id === msg.event.id);
+            if (idx >= 0) d.events[idx] = msg.event;
+            if (!msg.event.active) { d.present = false; d.active_event = null; }
+          }
+          if (msg.stats) d.stats = msg.stats;
+          renderDeviceBar();
+          if (msg.device_id === selectedId) renderSelectedDevice(false);
+        }
+      });
+
+      es.addEventListener('status', (e) => {
+        const msg = JSON.parse(e.data);
+        const d = devices[msg.device_id];
+        if (d) {
+          d.online = !!msg.online;
+          renderDeviceBar();
+          if (msg.device_id === selectedId) renderSelectedDevice(false);
+        }
+      });
+
+      es.addEventListener('settings', (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.settings) applySettingsUI(msg.settings);
+        if (msg.device_id && devices[msg.device_id] && msg.threshold != null) {
+          devices[msg.device_id].threshold = msg.threshold;
+          if (msg.device_id === selectedId && Date.now() > threshLockedUntil) renderSelectedDevice(true);
+        }
+      });
+
+      es.addEventListener('device_renamed', (e) => {
+        const msg = JSON.parse(e.data);
+        if (devices[msg.device_id]) {
+          devices[msg.device_id].name = msg.name;
+          renderDeviceBar();
+          if (msg.device_id === selectedId) renderSelectedDevice(false);
+        }
+      });
+
+      es.addEventListener('device_deleted', (e) => {
+        const msg = JSON.parse(e.data);
+        delete devices[msg.device_id];
+        if (selectedId === msg.device_id) selectedId = Object.keys(devices)[0] || null;
+        renderDeviceBar();
+        renderSelectedDevice(true);
+      });
+
+      es.addEventListener('webhook_status', (e) => {
+        const d = JSON.parse(e.data);
+        if (d.status) $('webhookStatusText').textContent = `最近推送：${d.status}`;
+      });
+
+      es.addEventListener('events_cleared', (e) => {
+        const msg = JSON.parse(e.data);
+        const d = devices[msg.device_id];
+        if (d) {
+          d.events = [];
+          if (msg.stats) d.stats = msg.stats;
+          if (msg.device_id === selectedId) renderSelectedDevice(false);
+        }
+      });
+    }
+
+    init();
+  </script>
+</body>
+</html>

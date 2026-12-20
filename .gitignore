@@ -1,0 +1,16 @@
+# Local secrets (never commit)
+secrets.h
+
+# Runtime data & SQLite databases
+cloud/data/
+*.db
+*.db-shm
+*.db-wal
+.secret.key
+state.json
+
+# OS & build artifacts
+.DS_Store
+__pycache__/
+*.pyc
+build/

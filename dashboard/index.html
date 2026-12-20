@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP32-S3 Wi-Fi CSI 隔空人体感应雷达</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #121826;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .container { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 16px 20px; background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    }
+    .title h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+    .title p { font-size: 13px; color: var(--muted); margin-top: 2px; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px;
+      border-radius: 999px; font-size: 13px; font-weight: 600;
+      background: rgba(56, 189, 248, 0.12); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+    .grid-top { display: grid; grid-template-columns: 280px 1fr; gap: 16px; }
+    @media (max-width: 820px) { .grid-top { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .card-title { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; display: flex; justify-content: space-between; align-items: center; }
+    .radar-box {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+      padding: 10px 0;
+    }
+    .radar-ring {
+      width: 150px; height: 150px; border-radius: 50%; position: relative;
+      display: flex; align-items: center; justify-content: center;
+      border: 2px solid var(--green);
+      background: radial-gradient(circle, rgba(16,185,129,0.18) 0%, rgba(16,185,129,0.02) 70%);
+      transition: all 0.25s ease;
+    }
+    .radar-ring.motion {
+      border-color: var(--red);
+      background: radial-gradient(circle, rgba(239,68,68,0.32) 0%, rgba(239,68,68,0.04) 70%);
+      box-shadow: 0 0 36px rgba(239,68,68,0.35);
+      transform: scale(1.04);
+    }
+    .radar-label { font-size: 22px; font-weight: 800; color: var(--green); }
+    .radar-ring.motion .radar-label { color: #fca5a5; }
+    .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
+    .metric {
+      background: rgba(15, 23, 42, 0.7); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    }
+    .metric .k { font-size: 11px; color: var(--muted); }
+    .metric .v { font-size: 18px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .controls { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+    input[type="range"] { flex: 1; accent-color: var(--accent); }
+    canvas { width: 100%; height: 220px; display: block; border-radius: 10px; background: #070b13; border: 1px solid #162033; }
+    #spectrumCanvas { height: 180px; }
+    .log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title">
+        <h1>📡 ESP32-S3 Wi-Fi CSI 隔空人体感应</h1>
+        <p>单板 + 路由器 (2.4GHz Wi-Fi) 物理层 64 子载波实时分析</p>
+      </div>
+      <div class="status-pill" id="connPill">
+        <span class="dot" id="connDot"></span>
+        <span id="connText">等待串口数据...</span>
+      </div>
+    </header>
+
+    <div class="grid-top">
+      <div class="card">
+        <div class="card-title"><span>感应状态</span><span id="fpsLabel">0 Hz</span></div>
+        <div class="radar-box">
+          <div class="radar-ring" id="radarRing">
+            <div class="radar-label" id="radarLabel">静止</div>
+          </div>
+          <div class="metrics">
+            <div class="metric"><div class="k">扰动指数</div><div class="v" id="scoreVal">0.0</div></div>
+            <div class="metric"><div class="k">Wi-Fi RSSI</div><div class="v" id="rssiVal">-- dBm</div></div>
+            <div class="metric"><div class="k">CSI 累计包</div><div class="v" id="pktVal">0</div></div>
+            <div class="metric"><div class="k">触发次数</div><div class="v" id="trigVal">0</div></div>
+          </div>
+        </div>
+        <div class="controls">
+          <span>灵敏度阈值</span>
+          <input type="range" id="threshSlider" min="2" max="25" step="0.5" value="7.5" />
+          <strong id="threshText" style="color:var(--text);min-width:34px;">7.5</strong>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>实时运动扰动波形（挥手或走动观察跳变）</span>
+          <span style="color:var(--amber)">虚线 = 触发阈值</span>
+        </div>
+        <canvas id="waveCanvas"></canvas>
+        <div class="log" id="statusLog">提示：将板子平放桌面，远离风扇等晃动物体，等待 2 秒基线稳定后挥手测试。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>64 子载波 CSI 振幅谱（实时物理层信道指纹）</span>
+        <span>2.4GHz OFDM Subcarriers</span>
+      </div>
+      <canvas id="spectrumCanvas"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const waveCanvas = document.getElementById('waveCanvas');
+    const specCanvas = document.getElementById('spectrumCanvas');
+    const wCtx = waveCanvas.getContext('2d');
+    const sCtx = specCanvas.getContext('2d');
+
+    const radarRing = document.getElementById('radarRing');
+    const radarLabel = document.getElementById('radarLabel');
+    const scoreVal = document.getElementById('scoreVal');
+    const rssiVal = document.getElementById('rssiVal');
+    const pktVal = document.getElementById('pktVal');
+    const trigVal = document.getElementById('trigVal');
+    const fpsLabel = document.getElementById('fpsLabel');
+    const connText = document.getElementById('connText');
+    const statusLog = document.getElementById('statusLog');
+    const threshSlider = document.getElementById('threshSlider');
+    const threshText = document.getElementById('threshText');
+
+    let threshold = parseFloat(threshSlider.value);
+    threshSlider.addEventListener('input', () => {
+      threshold = parseFloat(threshSlider.value);
+      threshText.textContent = threshold.toFixed(1);
+    });
+
+    const MAX_POINTS = 220;
+    const scoreHistory = new Array(MAX_POINTS).fill(0);
+    const rawHistory = new Array(MAX_POINTS).fill(0);
+    let latestAmp = new Array(64).fill(0);
+    let inMotion = false;
+    let triggerCount = 0;
+    let frameTimes = [];
+
+    function resizeCanvas(c) {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = c.getBoundingClientRect();
+      c.width = Math.max(1, Math.floor(rect.width * dpr));
+      c.height = Math.max(1, Math.floor(rect.height * dpr));
+      c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    function resizeAll() { resizeCanvas(waveCanvas); resizeCanvas(specCanvas); }
+    window.addEventListener('resize', resizeAll);
+    resizeAll();
+
+    function drawWave() {
+      const w = waveCanvas.getBoundingClientRect().width;
+      const h = waveCanvas.getBoundingClientRect().height;
+      wCtx.clearRect(0, 0, w, h);
+
+      // Grid
+      wCtx.strokeStyle = 'rgba(148,163,184,0.1)';
+      wCtx.lineWidth = 1;
+      for (let i = 1; i < 4; i++) {
+        const y = (h / 4) * i;
+        wCtx.beginPath(); wCtx.moveTo(0, y); wCtx.lineTo(w, y); wCtx.stroke();
+      }
+
+      const maxY = Math.max(30, threshold * 2.2, ...scoreHistory) * 1.1;
+
+      // Threshold dashed line
+      const ty = h - (threshold / maxY) * (h - 20) - 10;
+      wCtx.save();
+      wCtx.setLineDash([6, 6]);
+      wCtx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+      wCtx.lineWidth = 1.5;
+      wCtx.beginPath(); wCtx.moveTo(0, ty); wCtx.lineTo(w, ty); wCtx.stroke();
+      wCtx.restore();
+
+      // Raw subtle trace
+      wCtx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+      wCtx.lineWidth = 1.2;
+      wCtx.beginPath();
+      for (let i = 0; i < MAX_POINTS; i++) {
+        const x = (i / (MAX_POINTS - 1)) * w;
+        const y = h - (rawHistory[i] / maxY) * (h - 20) - 10;
+        if (i === 0) wCtx.moveTo(x, y); else wCtx.lineTo(x, y);
+      }
+      wCtx.stroke();
+
+      // Smoothed score curve
+      wCtx.strokeStyle = inMotion ? '#ef4444' : '#38bdf8';
+      wCtx.lineWidth = 2.4;
+      wCtx.beginPath();
+      for (let i = 0; i < MAX_POINTS; i++) {
+        const x = (i / (MAX_POINTS - 1)) * w;
+        const y = h - (scoreHistory[i] / maxY) * (h - 20) - 10;
+        if (i === 0) wCtx.moveTo(x, y); else wCtx.lineTo(x, y);
+      }
+      wCtx.stroke();
+    }
+
+    function drawSpectrum() {
+      const w = specCanvas.getBoundingClientRect().width;
+      const h = specCanvas.getBoundingClientRect().height;
+      sCtx.clearRect(0, 0, w, h);
+
+      const n = latestAmp.length || 64;
+      const barW = w / n;
+      const maxAmp = Math.max(40, ...latestAmp) * 1.1;
+
+      for (let i = 0; i < n; i++) {
+        const active = !(i <= 5 || i >= 59 || (i >= 27 && i <= 37));
+        const val = latestAmp[i] || 0;
+        const bh = (val / maxAmp) * (h - 24);
+        const x = i * barW + 1;
+        const y = h - bh - 10;
+        sCtx.fillStyle = active
+          ? (inMotion ? 'rgba(239, 68, 68, 0.85)' : 'rgba(56, 189, 248, 0.8)')
+          : 'rgba(100, 116, 139, 0.25)';
+        sCtx.fillRect(x, y, Math.max(1, barW - 2), bh);
+      }
+    }
+
+    function renderLoop() {
+      drawWave();
+      drawSpectrum();
+      requestAnimationFrame(renderLoop);
+    }
+    requestAnimationFrame(renderLoop);
+
+    const es = new EventSource('/events');
+    es.addEventListener('status', (e) => {
+      try {
+        const d = JSON.parse(e.data);
+        connText.textContent = d.status;
+        statusLog.textContent = `[状态] ${d.status}`;
+      } catch (_) {}
+    });
+
+    es.addEventListener('csi', (e) => {
+      try {
+        const d = JSON.parse(e.data);
+        const now = performance.now();
+        frameTimes.push(now);
+        while (frameTimes.length && now - frameTimes[0] > 1000) frameTimes.shift();
+        fpsLabel.textContent = `${frameTimes.length} Hz`;
+
+        scoreHistory.push(d.score);
+        if (scoreHistory.length > MAX_POINTS) scoreHistory.shift();
+        rawHistory.push(d.raw ?? d.score);
+        if (rawHistory.length > MAX_POINTS) rawHistory.shift();
+        if (Array.isArray(d.amp)) latestAmp = d.amp;
+
+        scoreVal.textContent = d.score.toFixed(1);
+        rssiVal.textContent = `${d.rssi} dBm`;
+        pktVal.textContent = d.pkts;
+        connText.textContent = 'CSI 实时流接收中';
+
+        const nowMotion = d.score > threshold;
+        if (nowMotion && !inMotion) {
+          triggerCount++;
+          trigVal.textContent = triggerCount;
+        }
+        inMotion = nowMotion;
+        radarRing.classList.toggle('motion', inMotion);
+        radarLabel.textContent = inMotion ? '检测到移动!' : '静止';
+      } catch (_) {}
+    });
+  </script>
+</body>
+</html>
